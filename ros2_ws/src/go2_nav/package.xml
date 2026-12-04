@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>go2_nav</name>
+  <version>0.1.0</version>
+  <description>Go2 bridge, safety guard, SLAM and Nav2 setup for the search and rescue project</description>
+  <maintainer email="183402680+MustafazadaAghasalim@users.noreply.github.com">Aghasalim Mustafazada</maintainer>
+  <license>MIT</license>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>slam_toolbox</exec_depend>
+  <exec_depend>nav2_bringup</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>
