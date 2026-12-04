@@ -1,0 +1,31 @@
+Go2 budget run Fri Dec  4 11:09:48 UTC 2026  network: 10.32.3.21 172.17.0.1 
+voltage: 29.0216121673584
+percentage: 0.6399999856948853
+cell_voltage: []
+== /go2_01/camera/image_raw
+== /go2_01/camera/video/h264
+== /go2_01/scan
+average rate: 7.276
+	min: 0.032s max: 0.225s std dev: 0.02682s window: 81
+average delay: 0.955
+11.01 KB/s from 50 messages
+== /go2_01/points
+average rate: 7.142
+	min: 0.085s max: 0.253s std dev: 0.02441s window: 64
+average delay: 0.897
+3.87 MB/s from 48 messages
+== /go2_01/imu
+average rate: 18.821
+	min: 0.007s max: 0.099s std dev: 0.02376s window: 100
+average delay: 0.766
+6.27 KB/s from 100 messages
+== /go2_01/odom
+average rate: 17.690
+	min: 0.000s max: 0.143s std dev: 0.02816s window: 100
+average delay: 0.717
+13.05 KB/s from 100 messages
+== /go2_01/joint_states
+average rate: 18.806
+	min: 0.000s max: 0.139s std dev: 0.02459s window: 100
+average delay: 0.606
+7.06 KB/s from 100 messages
