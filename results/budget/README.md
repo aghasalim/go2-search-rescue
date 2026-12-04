@@ -91,6 +91,18 @@ Run inside the same container after the baseline, without stopping it or command
 
 This matches the idea that the default `ros2 topic hz` / `bw` / `delay` clients did not see camera frames because they subscribe RELIABLE, while the driver publishes BEST_EFFORT. Foxglove sees `h264` because `foxglove_bridge` already subscribes BEST_EFFORT. A later measurement should use a BEST_EFFORT subscriber (custom Python or another CLI that exposes QoS) to record the camera rate over DDS.
 
+## Camera rate from the recorded bags (4 December)
+
+The camera was not measured by the script above (BEST_EFFORT QoS). The 23 MCAP bags recorded the same day with `ros2 bag record` do contain `/go2_01/camera/video/h264`:
+
+| Item | Value |
+|------|-------|
+| Resolution | 1280 x 720 (H.264) |
+| Frames received on the laptop | 13.3 Hz median over 23 bags (13.0 to 13.5) |
+| Longest gap between frames | 0.52 s median per bag, 1.36 s worst |
+
+So over Wi-Fi the laptop gets about half the 26.64 Hz Foxglove shows on the robot. That is still well above the 2 Hz VLA target, but gaps over 1 s happen, so the policy loop must handle a stale frame.
+
 ## Next measurements
 
 - Walking condition (same script, robot moving)

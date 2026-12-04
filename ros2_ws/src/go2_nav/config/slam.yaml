@@ -1,0 +1,16 @@
+# SLAM Toolbox, online async mapping. Only the values we change; the rest are
+# slam_toolbox defaults.
+slam_toolbox:
+  ros__parameters:
+    mode: mapping
+    odom_frame: odom
+    map_frame: map
+    base_frame: base_link
+    scan_topic: /scan
+    resolution: 0.05
+    max_laser_range: 10.0          # L1 lidar reaches further but gets noisy
+    minimum_travel_distance: 0.2
+    minimum_travel_heading: 0.2
+    transform_publish_period: 0.05
+    map_update_interval: 2.0
+    throttle_scans: 1

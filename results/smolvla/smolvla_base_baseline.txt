@@ -1,0 +1,12 @@
+load_s 6.2
+params_M 450.0
+in  observation.state FeatureType.STATE (6,)
+in  observation.images.camera1 FeatureType.VISUAL (3, 256, 256)
+in  observation.images.camera2 FeatureType.VISUAL (3, 256, 256)
+in  observation.images.camera3 FeatureType.VISUAL (3, 256, 256)
+out action FeatureType.ACTION (6,)
+chunk 50 n_action_steps 50
+action (1, 6)
+latency_ms median 135.4 p90 138.8 min 134.2
+peak_gpu_GB 1.0
+gpu: H200 MIG 1g.18gb, fp32, batch 1, dummy obs, 20 runs after 3 warm-up, p.reset() each run (full 50-step chunk)

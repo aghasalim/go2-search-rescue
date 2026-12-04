@@ -29,6 +29,13 @@ Out of scope: real disaster conditions, outdoor use, medical triage, and any lea
 - Pawel is working on a **simulation** so we can iterate when the physical dog is not booked.
 - Robot session reserved for **Friday 4 December**. Goal that day: plumbing + demonstration recordings, not a working VLA.
 
+## Status (4 December 2026)
+
+- **Kubeflow is ready.** Shared workspace "Go2 robotics" (namespace `shared-go2`, notebook `go2-vla-gpu`) until 18 December 23:59: one H200 MIG slice (1g.18gb, 18 GB), 20 GB storage, PyTorch 2.12 with CUDA 13 and LeRobot 0.7. TensorRT is not installed yet. The notebook is reached through the browser only, not from the robot network.
+- **SmolVLA zero-shot baseline** on that slice: 450M parameters, 135 ms median / 139 ms p90 for one 50-step action chunk (fp32, batch 1), 1.0 GB peak GPU memory. See [`results/smolvla/`](results/smolvla/smolvla_base_baseline.txt) and [`scripts/smolvla_probe.py`](scripts/smolvla_probe.py).
+- **First 23 recordings (4 December, about 18 minutes)** have camera, scan, IMU, joints, battery and TF, but **no `cmd_vel` or joystick**: the robot was driven from the lecturers' dashboard, so there are no action labels. Odometry pose jumps and twist is always 0. New demonstrations must be recorded with [`scripts/record_run.sh`](scripts/record_run.sh), driving through teleop or the safety guard.
+- **Dataset converter** [`scripts/mcap_to_lerobot.py`](scripts/mcap_to_lerobot.py) turns bags into a LeRobot dataset at 10 Hz for SmolVLA. Tested on all 23 bags (10,522 frames) with zero actions, and a short SmolVLA training run on the result works (about 0.15 s per step at batch 8, 2.4 GB GPU).
+
 ## Models
 
 - **SmolVLA** (~450M), **fine-tuned** on our own teleoperated search runs — not zero-shot. Off-the-shelf SmolVLA was trained on robot-arm data and does not know the Go2 or our search actions.
