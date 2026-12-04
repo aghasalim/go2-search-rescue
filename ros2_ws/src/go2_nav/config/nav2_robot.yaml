@@ -1,0 +1,44 @@
+# Real Go2 frames and topics. Layered over nav2_overrides.yaml by nav2.launch.py robot:=true.
+bt_navigator:
+  ros__parameters:
+    global_frame: go2_01/slam_map   # from SLAM, see slam_robot.yaml
+    robot_base_frame: go2_01/base_link
+    odom_topic: /go2_01/odom
+controller_server:
+  ros__parameters:
+    odom_topic: /go2_01/odom
+velocity_smoother:
+  ros__parameters:
+    odom_topic: /go2_01/odom
+behavior_server:
+  ros__parameters:
+    local_frame: go2_01/odom
+    robot_base_frame: go2_01/base_link
+collision_monitor:
+  ros__parameters:
+    cmd_vel_out_topic: /go2_01/cmd_vel_in   # into our safety guard, never straight to the dog
+    base_frame_id: go2_01/base_link
+    odom_frame_id: go2_01/odom
+    scan:
+      topic: /go2_01/scan
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      global_frame: go2_01/odom
+      robot_base_frame: go2_01/base_link
+      voxel_layer:
+        scan:
+          topic: /go2_01/scan
+          raytrace_max_range: 6.0
+          obstacle_max_range: 5.0
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      global_frame: go2_01/slam_map
+      robot_base_frame: go2_01/base_link
+      obstacle_layer:
+        scan:
+          topic: /go2_01/scan
+          raytrace_max_range: 6.0
+          obstacle_max_range: 5.0
+# ponytail: /map, /plan, /goal_pose stay un-namespaced; fine while no other group runs Nav2 on domain 42.

@@ -1,0 +1,13 @@
+# Real Go2 (lecturers' driver, /go2_01). Layered over slam.yaml by slam.launch.py robot:=true.
+# The driver already publishes a static go2_01/map -> go2_01/odom, and a frame can have
+# only one parent. So SLAM treats go2_01/map as its "odom" frame and publishes
+# go2_01/slam_map -> go2_01/map:  slam_map -> go2_01/map -> go2_01/odom -> go2_01/base_link.
+slam_toolbox:
+  ros__parameters:
+    odom_frame: go2_01/map
+    map_frame: go2_01/slam_map   # not plain "map": domain 42 is shared with other groups
+    base_frame: go2_01/base_link
+    scan_topic: /go2_01/scan
+    max_laser_range: 8.0           # driver sends range_max = inf; clip the far, noisy returns
+    minimum_travel_distance: 0.1   # scans arrive at only ~4 Hz over Wi-Fi
+    minimum_travel_heading: 0.1

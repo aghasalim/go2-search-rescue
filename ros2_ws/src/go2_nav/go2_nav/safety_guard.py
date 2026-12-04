@@ -10,6 +10,7 @@ import time
 import rclpy
 from geometry_msgs.msg import Twist
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool
 
@@ -31,8 +32,9 @@ class SafetyGuard(Node):
         self.cmd, self.cmd_t = Twist(), 0.0
         self.scan, self.scan_t = None, 0.0
         self.estop = False
+        self.zeros_sent = 0   # stop repeating zeros once the dog has stopped
         self.create_subscription(Twist, "cmd_vel", self.on_cmd, 10)
-        self.create_subscription(LaserScan, "scan", self.on_scan, 10)
+        self.create_subscription(LaserScan, "scan", self.on_scan, qos_profile_sensor_data)  # driver scan is best effort
         self.create_subscription(Bool, "estop", self.on_estop, 10)
         self.pub = self.create_publisher(Twist, "cmd_vel_safe", 10)
         self.create_timer(1.0 / self.get_parameter("rate").value, self.tick)
@@ -58,6 +60,14 @@ class SafetyGuard(Node):
                                   math.atan2(vy, vx), self.half, s.range_min, s.range_max)
         out = guard(vx, vy, wz, estop=self.estop, cmd_age=now - self.cmd_t,
                     scan_age=now - self.scan_t, obstacle=obstacle, **self.p)
+        if not any(out):
+            # A few zeros make sure the dog stops; then stay quiet so we do not
+            # fight the remote control or anyone else on the shared robot.
+            if self.zeros_sent >= 5:
+                return
+            self.zeros_sent += 1
+        else:
+            self.zeros_sent = 0
         t = Twist()
         t.linear.x, t.linear.y, t.angular.z = out
         self.pub.publish(t)
