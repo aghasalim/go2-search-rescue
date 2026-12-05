@@ -1,0 +1,180 @@
+{
+ "meta": {
+  "checkpoint": "outputs/smolvla_v0_89",
+  "frames": 60,
+  "gpu": "NVIDIA H200 MIG 1g.18gb",
+  "torch": "2.12.0+cu130"
+ },
+ "rows": [
+  {
+   "variant": "fp32 baseline",
+   "flow_steps": 10,
+   "weights_MB": 1800.2,
+   "diff_to_baseline": 0.0,
+   "latency_ms_median": 218.4,
+   "latency_ms_p90": 224.6,
+   "chunks_per_s": 4.6,
+   "extra_gpu_GB": 0.08
+  },
+  {
+   "variant": "bf16 autocast",
+   "flow_steps": 10,
+   "weights_MB": 1800.2,
+   "diff_to_baseline": 0.0005,
+   "latency_ms_median": 149.8,
+   "latency_ms_p90": 156.7,
+   "chunks_per_s": 6.7,
+   "extra_gpu_GB": 0.04
+  },
+  {
+   "variant": "fp16 autocast",
+   "flow_steps": 10,
+   "weights_MB": 1800.2,
+   "diff_to_baseline": 0.0001,
+   "latency_ms_median": 149.9,
+   "latency_ms_p90": 161.2,
+   "chunks_per_s": 6.7,
+   "extra_gpu_GB": 0.04
+  },
+  {
+   "variant": "bf16 weights",
+   "flow_steps": 10,
+   "weights_MB": 900.1,
+   "diff_to_baseline": 0.0006,
+   "latency_ms_median": 134.5,
+   "latency_ms_p90": 139.6,
+   "chunks_per_s": 7.4,
+   "extra_gpu_GB": 0.03
+  },
+  {
+   "variant": "bf16 + 5 flow steps",
+   "flow_steps": 5,
+   "weights_MB": 1800.2,
+   "diff_to_baseline": 0.013,
+   "latency_ms_median": 90.9,
+   "latency_ms_p90": 93.9,
+   "chunks_per_s": 11.0,
+   "extra_gpu_GB": 0.04
+  },
+  {
+   "variant": "bf16 + 3 flow steps",
+   "flow_steps": 3,
+   "weights_MB": 1800.2,
+   "diff_to_baseline": 0.0455,
+   "latency_ms_median": 66.7,
+   "latency_ms_p90": 67.8,
+   "chunks_per_s": 15.0,
+   "extra_gpu_GB": 0.04
+  },
+  {
+   "variant": "bf16 + 1 flow step",
+   "flow_steps": 1,
+   "weights_MB": 1800.2,
+   "diff_to_baseline": 0.1756,
+   "latency_ms_median": 43.5,
+   "latency_ms_p90": 45.3,
+   "chunks_per_s": 23.0,
+   "extra_gpu_GB": 0.04
+  },
+  {
+   "variant": "int8 weights (accuracy)",
+   "flow_steps": 10,
+   "weights_MB": 596.6,
+   "diff_to_baseline": 0.0035,
+   "latency_ms_median": 150.2,
+   "latency_ms_p90": 157.4,
+   "chunks_per_s": 6.7,
+   "extra_gpu_GB": 0.04
+  },
+  {
+   "variant": "int4 weights g128 (accuracy)",
+   "flow_steps": 10,
+   "weights_MB": 396.1,
+   "diff_to_baseline": 0.0677,
+   "latency_ms_median": 150.3,
+   "latency_ms_p90": 157.8,
+   "chunks_per_s": 6.7,
+   "extra_gpu_GB": 0.04
+  },
+  {
+   "variant": "int8 weights torchao",
+   "flow_steps": 10,
+   "weights_MB": 498.9,
+   "diff_to_baseline": 0.0013,
+   "latency_ms_median": 191.7,
+   "latency_ms_p90": 199.6,
+   "chunks_per_s": 5.2,
+   "extra_gpu_GB": 0.09
+  },
+  {
+   "variant": "prune 30% unstructured",
+   "flow_steps": 10,
+   "weights_MB": 1800.2,
+   "diff_to_baseline": 0.1098,
+   "latency_ms_median": 150.6,
+   "latency_ms_p90": 160.4,
+   "chunks_per_s": 6.6,
+   "extra_gpu_GB": 0.04
+  },
+  {
+   "variant": "prune 50% unstructured",
+   "flow_steps": 10,
+   "weights_MB": 1800.2,
+   "diff_to_baseline": 0.1385,
+   "latency_ms_median": 150.0,
+   "latency_ms_p90": 153.8,
+   "chunks_per_s": 6.7,
+   "extra_gpu_GB": 0.04
+  },
+  {
+   "variant": "prune 2:4",
+   "flow_steps": 10,
+   "weights_MB": 1800.2,
+   "diff_to_baseline": 0.1324,
+   "latency_ms_median": 150.2,
+   "latency_ms_p90": 157.7,
+   "chunks_per_s": 6.7,
+   "extra_gpu_GB": 0.04
+  },
+  {
+   "variant": "bf16 + compile",
+   "flow_steps": 10,
+   "weights_MB": 1800.2,
+   "diff_to_baseline": 0.0004,
+   "latency_ms_median": 53.3,
+   "latency_ms_p90": 54.0,
+   "chunks_per_s": 18.8,
+   "extra_gpu_GB": 0.04
+  },
+  {
+   "variant": "bf16 + 3 steps + compile",
+   "flow_steps": 3,
+   "weights_MB": 1800.2,
+   "diff_to_baseline": 0.0453,
+   "latency_ms_median": 30.7,
+   "latency_ms_p90": 30.9,
+   "chunks_per_s": 32.6,
+   "extra_gpu_GB": 0.03
+  },
+  {
+   "variant": "bf16 + 3 steps + CUDA graphs",
+   "flow_steps": 3,
+   "weights_MB": 1800.2,
+   "diff_to_baseline": 0.0459,
+   "latency_ms_median": 28.2,
+   "latency_ms_p90": 28.8,
+   "chunks_per_s": 35.4,
+   "extra_gpu_GB": 0.04
+  },
+  {
+   "variant": "int8 torchao + 3 steps",
+   "flow_steps": 3,
+   "weights_MB": 498.9,
+   "diff_to_baseline": 0.0451,
+   "latency_ms_median": 94.5,
+   "latency_ms_p90": 97.6,
+   "chunks_per_s": 10.6,
+   "extra_gpu_GB": 0.09
+  }
+ ]
+}
