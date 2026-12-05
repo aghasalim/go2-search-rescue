@@ -36,6 +36,15 @@ Out of scope: real disaster conditions, outdoor use, medical triage, and any lea
 - **First 23 recordings (4 December, about 18 minutes)** have camera, scan, IMU, joints, battery and TF, but **no `cmd_vel` or joystick**: the robot was driven from the lecturers' dashboard, so there are no action labels. Odometry pose jumps and twist is always 0. New demonstrations must be recorded with [`scripts/record_run.sh`](scripts/record_run.sh), driving through teleop or the safety guard.
 - **Dataset converter** [`scripts/mcap_to_lerobot.py`](scripts/mcap_to_lerobot.py) turns bags into a LeRobot dataset at 10 Hz for SmolVLA. Tested on all 23 bags (10,522 frames) with zero actions, and a short SmolVLA training run on the result works (about 0.15 s per step at batch 8, 2.4 GB GPU).
 
+## Status (5 December 2026)
+
+- **Optimization steps measured** for both SmolVLA models (bf16, fewer flow-matching steps, int8/int4 weights, pruning,
+  torch.compile, CUDA graphs) against the fp32 baseline: [`results/smolvla/optimize.md`](results/smolvla/optimize.md).
+  Fastest without accuracy loss: 3 flow steps + CUDA graphs, 162 → 21 ms per chunk (`scan_v1`), 218 → 28 ms (`v0_89`).
+- **ROS 2 graph capture** for the report (nodes, topics with rates, node graph, TF tree):
+  [`scripts/ros_graph.py`](scripts/ros_graph.py), fake-dog capture in [`results/ros_graph/`](results/ros_graph/README.md).
+  The robot capture is still to do on the next session.
+
 ## Models
 
 - **SmolVLA** (~450M), **fine-tuned** on our own teleoperated search runs — not zero-shot. Off-the-shelf SmolVLA was trained on robot-arm data and does not know the Go2 or our search actions.

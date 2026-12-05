@@ -14,7 +14,7 @@ def generate_launch_description():
              parameters=[{"backend": backend, "host": LaunchConfiguration("host")}]),
         Node(package="go2_nav", executable="safety_guard", name="safety_guard"),
         # Front camera on the Go2 head. Calibrate the offset on the real dog.
-        Node(package="tf2_ros", executable="static_transform_publisher",
+        Node(package="tf2_ros", executable="static_transform_publisher", name="camera_tf",
              arguments=["--x", "0.30", "--z", "0.10",
                         "--frame-id", "base_link", "--child-frame-id", "camera"]),
     ])
