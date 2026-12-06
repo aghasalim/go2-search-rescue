@@ -45,6 +45,14 @@ Out of scope: real disaster conditions, outdoor use, medical triage, and any lea
   [`scripts/ros_graph.py`](scripts/ros_graph.py), fake-dog capture in [`results/ros_graph/`](results/ros_graph/README.md).
   The robot capture is still to do on the next session.
 
+## Status (6 December 2026)
+
+- **Distillation:** an 8-layer student of `scan_v1` (first 8 of 16 VLM and expert layers, 322M parameters) retrained for
+  3000 steps reaches the teacher's accuracy at 14.5 ms per chunk (teacher 20.7 ms, both with 3 flow steps + CUDA graphs).
+  Training on the teacher's actions was not better than training on the labels alone on our data:
+  [`results/smolvla/optimize.md`](results/smolvla/optimize.md#3-distillation-of-smolvla_go2_scan_v1-6-december-2026),
+  script [`scripts/distill_smolvla.py`](scripts/distill_smolvla.py).
+
 ## Models
 
 - **SmolVLA** (~450M), **fine-tuned** on our own teleoperated search runs — not zero-shot. Off-the-shelf SmolVLA was trained on robot-arm data and does not know the Go2 or our search actions.
