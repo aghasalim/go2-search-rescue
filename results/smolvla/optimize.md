@@ -63,6 +63,35 @@ velocity actions, so they need adapting for the discrete action).
 | bf16 + 3 steps + CUDA graphs | 3 | 1800 | 0.046 | 28.2 / 28.8 | 35.4 |
 | int8 torchao + 3 steps | 3 | 499 | 0.045 | 94.5 / 97.6 | 10.6 |
 
+## 3. Distillation of `smolvla_go2_scan_v1` (6 December 2026)
+
+Script: [`scripts/distill_smolvla.py`](../../scripts/distill_smolvla.py), raw numbers: [`distill_scan_v1.json`](distill_scan_v1.json).
+Student = the fine-tuned model with only the first 8 of its 16 VLM layers and 8 of its 16 action-expert layers
+(450M → 322M parameters). The VLM stays frozen, as in the original fine-tuning, so its first 8 layers give exactly the
+teacher's values; only the 8 expert layers and the projections (51M parameters) are trained. 3000 steps, batch 16,
+lr 1e-4 with cosine decay, episodes 0-19 (the teacher's training episodes). Three students:
+
+- **cut**: layers removed, no training.
+- **distilled**: every step 50% flow-matching loss on the teacher's own action chunk (teacher in bf16, 10 flow steps) and
+  50% on the recorded label. 0.77 s per step, 39 min.
+- **labels only**: the same student trained on the recorded labels alone (no teacher). 0.27 s per step, 14 min.
+
+Same 184 held-out frames and noise as section 1; all four models measured again in the same session.
+
+| Model | Step | Weights fp32 (MB) | MAE vx (m/s) | MAE wz (rad/s) | Turn direction | Latency median / p90 (ms) | Chunks/s |
+|---|---|---|---|---|---|---|---|
+| teacher (16 layers) | fp32 baseline | 1800 | 0.150 | 0.239 | 96% | 161.2 / 164.6 | 6.2 |
+| teacher (16 layers) | bf16 + 3 steps + CUDA graphs | 1800 | 0.141 | 0.225 | 99% | 20.7 / 20.9 | 48.2 |
+| cut (8 layers) | fp32 baseline | 1289 | 0.218 | 0.301 | 96% | 110.4 / 112.4 | 9.1 |
+| cut (8 layers) | bf16 + 3 steps + CUDA graphs | 1289 | 0.229 | 0.335 | 97% | 14.5 / 14.6 | 68.7 |
+| distilled (8 layers) | fp32 baseline | 1289 | 0.148 | 0.254 | 95% | 109.6 / 110.9 | 9.1 |
+| distilled (8 layers) | bf16 + 3 steps + CUDA graphs | 1289 | 0.135 | 0.229 | 95% | 14.5 / 14.6 | 68.8 |
+| labels only (8 layers) | fp32 baseline | 1289 | 0.146 | 0.259 | 96% | 109.5 / 111.9 | 9.1 |
+| labels only (8 layers) | bf16 + 3 steps + CUDA graphs | 1289 | 0.129 | 0.238 | 96% | 14.5 / 14.6 | 69.2 |
+
+The bf16 + 3 flow steps rows (without CUDA graphs) are in the JSON: 57.2 ms for the teacher, 34.8-35.0 ms for the students.
+In bf16 the student weights are 645 MB (teacher 900 MB).
+
 ## What the numbers show
 
 - **Precision:** bf16 or fp16 changes the actions by less than 0.002 and saves only 14-38% of the time: at batch 1 the GPU waits
@@ -78,12 +107,19 @@ velocity actions, so they need adapting for the discrete action).
 - **Pruning:** 30% unstructured costs nothing measurable; 50% unstructured and 2:4 break the policy (turn direction
   45-55%, close to guessing). Zeros are not skipped by dense GPU kernels, so pruning without sparse kernels or
   retraining gives no speed.
+- **Distillation (8 of 16 layers):** 1.4-1.5× faster than the teacher at every step (fp32 161 → 110 ms, fastest setting
+  20.7 → 14.5 ms), 28% fewer parameters. Cutting the layers without training costs accuracy (MAE vx 0.150 → 0.218,
+  wz 0.239 → 0.301); 3000 steps of retraining win it back to the teacher's level (vx 0.135, wz 0.229 with 3 flow
+  steps). Training on the teacher's actions gave **no measurable gain over training on the labels alone** (vx 0.135 vs
+  0.129, wz 0.229 vs 0.238, turn direction 95% vs 96%; one turning frame is 1.4%): the teacher was trained on the same
+  labelled episodes, so its actions add little the labels do not already have. The teacher's actions would matter on
+  recordings without labels (for example the 23 recordings of 4 December, which have no `cmd_vel`).
 - **Video decoding** competes for the 2.4 CPU cores: the same fp32 model took 300 ms per chunk in `eval_offline.py`
   (decoding frames in between) and 162 ms here (frames decoded beforehand).
 
 ## Not done
 
-- Knowledge distillation (for example a student with fewer VLM layers trained on the teacher's actions).
+- Distillation on unlabelled recordings (teacher actions as the only labels) and smaller students (4 layers).
 - ONNX / TensorRT export (TensorRT is not installed on Kubeflow).
 - Accuracy of the steps on v0_89 (needs its simulated test set).
 - Time on the robot loop: these are model-only numbers on the server, not end-to-end.
