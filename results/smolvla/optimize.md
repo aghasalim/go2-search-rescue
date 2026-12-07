@@ -121,14 +121,31 @@ inputs already resized and tokenized. Same 184 held-out frames and noise as sect
 
 | Variant | File (MB) | Diff. to PyTorch fp32 | MAE vx (m/s) | MAE wz (rad/s) | Turn direction | Latency median / p90 (ms) | Chunks/s |
 |---|---|---|---|---|---|---|---|
-| PyTorch fp32 | 1800 | 0.0000 | 0.141 | 0.225 | 99% | 94.3 / 95.8 | 10.6 |
-| PyTorch bf16 autocast | 1800 | 0.0017 | 0.141 | 0.226 | 99% | 56.0 / 57.1 | 17.9 |
+| PyTorch fp32 | 1800 | 0.0000 | 0.141 | 0.225 | 99% | 95.8 / 98.3 | 10.4 |
+| PyTorch bf16 autocast | 1800 | 0.0017 | 0.141 | 0.226 | 99% | 55.5 / 57.6 | 18.0 |
 | PyTorch bf16 + CUDA graphs | 1800 | 0.0014 | 0.141 | 0.225 | 99% | 18.9 / 19.0 | 52.9 |
-| **TensorRT fp32** | 1580 (engine) | 0.0002 | 0.141 | 0.225 | 99% | **22.1 / 22.1** | 45.2 |
+| TensorRT fp32 | 1580 (engine) | 0.0002 | 0.141 | 0.225 | 99% | 22.2 / 22.3 | 45.0 |
+| **TensorRT bf16** | 893 (engine) | 0.0017 | 0.141 | 0.225 | 99% | **11.9 / 12.0** | 84.0 |
 
 Building the fp32 engine took 58 s. Its actions are the PyTorch fp32 actions to 0.0002. The bf16 + 3 steps rows here
-(56.0 and 18.9 ms) agree with section 1 (57.7 and 21.1 ms) within run-to-run noise. A half-precision engine is not in
-the table: see "Not done".
+(55.5 and 18.9 ms) agree with section 1 (57.7 and 21.1 ms) within run-to-run noise. All rows are from one run; an
+earlier run without the bf16 engine gave the same numbers within 2 ms.
+
+**The bf16 engine.** TensorRT 11 has no fp16/bf16 builder flag any more: the precision comes from the ONNX types. So
+the graph is exported under bf16 autocast (`--bf16`), which keeps the fp32 weights and casts them inside the graph.
+Built from that file, the engine was killed for memory four times at the notebook's 10 GB of RAM. Two changes made it fit:
+
+1. `fold_weights` does the casts (and the transposes after them) once, before TensorRT sees the graph: 593 nodes
+   removed, 689 MB of bf16 weights instead of 1.6 GB of fp32 ones, 5 s. Parsing then needs 0.9 GB.
+2. The builder's optimization level. The default level 3 and level 2 still went past 10 GB while choosing kernels;
+   level 1 built in 34 s with a peak of 4.6 GB (level 0: 29 s, 4.2 GB).
+
+The bf16 engine runs a chunk in 11.9 ms: 8× faster than PyTorch fp32, 1.9× faster than the fp32 engine and 1.6× faster
+than PyTorch bf16 + CUDA graphs, with the same actions as PyTorch bf16 (difference to fp32 0.0017) and the same accuracy.
+The engine file is also half the size. Level 1 tries fewer kernels than the default, so a build with more RAM (or on
+the Orin) may be a little faster still. What did not work before: converting the fp32 ONNX to fp16 with
+onnxconverter-common (TensorRT rejected a Div with one fp32 and one fp16 input) and bf16 weights without autocast
+(LeRobot makes some tensors in fp32).
 
 ### Person detector (`best.pt`, the team's YOLO pose model)
 
@@ -176,9 +193,10 @@ engine; the table is the second run, with nothing else on the GPU.
   99%). The 2-layer student runs in 9.9 ms, 2.1× faster than the teacher. Again, training on the teacher's actions and on
   the labels alone end equal (4 layers: wz 0.245 vs 0.246). On these 184 frames most of the depth is not needed; whether
   that holds in new rooms is not tested.
-- **TensorRT (SmolVLA):** the fp32 engine is 4.3× faster than PyTorch fp32 (94.3 → 22.1 ms) with the same actions
-  (difference 0.0002), and it needs no C compiler or `torch.compile` at run time. It is still slightly slower than
-  PyTorch bf16 + CUDA graphs (18.9 ms), which runs in half precision; an fp32 engine cannot use the bf16 tensor cores.
+- **TensorRT (SmolVLA):** the bf16 engine is the fastest way to run the model: 11.9 ms per chunk, 8× faster than
+  PyTorch fp32 (95.8 ms) and 1.6× faster than PyTorch bf16 + CUDA graphs (18.9 ms), with the same accuracy. It needs no
+  C compiler or `torch.compile` at run time. The fp32 engine (22.2 ms) gives the same actions as PyTorch fp32 to
+  0.0002, but cannot use the bf16 tensor cores.
 - **TensorRT (person detector):** fp16 is 2.7× faster than PyTorch fp32 for the network (3.46 → 1.28 ms) and 2.2× for
   the whole call with pre- and postprocessing (4.43 → 2.06 ms), with the same people found on all 24 frames.
 - **Video decoding** competes for the 2.4 CPU cores: the same fp32 model took 300 ms per chunk in `eval_offline.py`
@@ -187,11 +205,7 @@ engine; the table is the second run, with nothing else on the GPU.
 ## Not done
 
 - Distillation on unlabelled recordings (teacher actions as the only labels).
-- A half-precision TensorRT engine for SmolVLA. TensorRT 11 has no fp16/bf16 builder flag any more; the precision
-  must come from the ONNX types. Converting the fp32 ONNX to fp16 (onnxconverter-common) gave a graph TensorRT rejects
-  (a Div with one fp32 and one fp16 input); bf16 weights without autocast fail in PyTorch already (LeRobot makes some
-  tensors in fp32). Exporting under bf16 autocast works (`--bf16`), but the engine build was killed for memory three
-  times at the notebook's 10 GB, also with nothing else loaded. More RAM, or the build on the target device, would decide it.
+- The bf16 engine at the default optimization level (needs more than 10 GB of RAM to build).
 - TensorRT engines for the distilled students, and int8 TensorRT (needs a calibration set).
 - Accuracy of the steps on v0_89 (needs its simulated test set).
 - Time on the robot loop: these are model-only numbers on the server, not end-to-end.

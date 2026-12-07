@@ -9,8 +9,10 @@ SmolVLA: the graph is `sample_actions` (image encoder, VLM prefix, expert, the f
 --flow-steps steps) at batch 1 with fixed shapes. Image resizing and tokenizing stay in PyTorch before it, as in
 the policy. Every variant sees the same held-out frames and the same noise as scripts/optimize_bench.py.
 Latency is the graph only (no preprocessing), median and p90 after 3 warm-up runs.
---bf16 also exports the graph under bf16 autocast and builds a bf16 engine. That export works, but building the engine
-needed more than the 10 GB of RAM of our Kubeflow notebook (killed for memory three times, also with nothing else loaded).
+--bf16 also exports the graph under bf16 autocast and builds a bf16 engine. Two things keep that build within the 10 GB
+of RAM of our Kubeflow notebook: the weights are folded to bf16 first (fold_weights), and the builder runs at
+optimization level 1 (peak 4.6 GB; level 2 and the default 3 went past 10 GB). It can also be built on its own:
+    python scripts/export_trt.py build /tmp/trt/smolvla_chunk_bf16_folded.onnx /tmp/trt/smolvla_chunk_bf16.plan --opt-level 1
 YOLO: Ultralytics' own ONNX and TensorRT export at 640 px; boxes are compared with the PyTorch fp32 model.
 """
 import argparse
@@ -28,7 +30,7 @@ def _trt():
     return trt, trt.Logger(trt.Logger.WARNING)
 
 
-def build_engine(onnx_path, plan_path):
+def build_engine(onnx_path, plan_path, opt_level=None):
     """Parse the ONNX file and build a TensorRT engine. TensorRT 11 has no FP16 builder flag any more: the
     network is strongly typed, so each layer runs in the precision of its ONNX tensors (see Bf16)."""
     trt, log = _trt()
@@ -38,14 +40,120 @@ def build_engine(onnx_path, plan_path):
     parser = trt.OnnxParser(net, log)
     if not parser.parse_from_file(onnx_path):
         raise RuntimeError("; ".join(str(parser.get_error(i)) for i in range(parser.num_errors))[:500])
+    _mem("parsed")
     cfg = builder.create_builder_config()
     cfg.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, 4 << 30)
+    if opt_level is not None:                                # 0-5, default 3; lower tries fewer kernels, needs less RAM
+        cfg.builder_optimization_level = opt_level
     t = time.time()
-    plan = builder.build_serialized_network(net, cfg)
-    if plan is None:
+    if hasattr(builder, "build_serialized_network_to_stream"):   # writes the plan to disk instead of a copy in RAM
+        class Writer(trt.IStreamWriter):
+            def __init__(self, f):
+                trt.IStreamWriter.__init__(self)
+                self.f = f
+
+            def write(self, data):
+                self.f.write(data)
+                return len(data)
+
+        with open(plan_path, "wb") as f:
+            ok = builder.build_serialized_network_to_stream(net, cfg, Writer(f))
+    else:
+        plan = builder.build_serialized_network(net, cfg)
+        ok = plan is not None and open(plan_path, "wb").write(plan)
+    if not ok:
+        os.remove(plan_path) if os.path.exists(plan_path) else None
         raise RuntimeError("TensorRT build failed")
-    open(plan_path, "wb").write(plan)
+    _mem("built")
     return time.time() - t
+
+
+def _mem(tag):
+    """Log the notebook's memory use (cgroup) and this process' peak, to see where a build runs out of RAM."""
+    import resource
+    try:
+        cg = f"{int(open('/sys/fs/cgroup/memory.current').read()) / 1e9:.1f}"
+    except OSError:
+        cg = "?"
+    print(f"[mem] {tag}: notebook {cg} GB, process peak {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6:.1f} GB",
+          flush=True)
+
+
+def fold_weights(src, dst):
+    """Copy of the ONNX graph where Cast and Transpose nodes applied to weights are done once, here. The bf16
+    autocast export keeps the fp32 weights and casts them in the graph; TensorRT then holds the fp32 weights and
+    the folded bf16 copies at the same time, which did not fit in 10 GB. After folding only the bf16 weights are
+    left. Works tensor by tensor from the external data files, so it needs little RAM."""
+    import ml_dtypes
+    import onnx
+    from onnx import TensorProto, numpy_helper
+
+    base = os.path.dirname(os.path.abspath(src))
+    assert base == os.path.dirname(os.path.abspath(dst)), "dst must be next to src (shared external data)"
+    m = onnx.load(src, load_external_data=False)
+    g = m.graph
+    np_type = {TensorProto.FLOAT: np.float32, TensorProto.FLOAT16: np.float16, TensorProto.BFLOAT16: ml_dtypes.bfloat16}
+    inits = {t.name: t for t in g.initializer}
+    users = {}
+    for n in g.node:
+        for i in n.input:
+            users[i] = users.get(i, 0) + 1
+    for o in g.output:
+        users[o.name] = users.get(o.name, 0) + 1
+
+    def load(t):
+        info = {e.key: e.value for e in t.external_data}
+        if t.data_location != TensorProto.EXTERNAL:
+            return numpy_helper.to_array(t)
+        count = int(np.prod(t.dims)) if len(t.dims) else 1
+        return np.fromfile(os.path.join(base, info["location"]), np_type[t.data_type], count,
+                           offset=int(info.get("offset", 0))).reshape(tuple(t.dims))
+
+    done, keep_nodes = {}, []                                # done: folded tensors, kept in RAM until written
+    for n in g.node:
+        x = n.input[0] if n.input else None
+        src_ok = x in done or (x in inits and inits[x].data_type in np_type)
+        attrs = {a.name: onnx.helper.get_attribute_value(a) for a in n.attribute}
+        if n.op_type == "Cast" and src_ok and attrs.get("to") in np_type:
+            arr = done[x] if x in done else load(inits[x])
+            done[n.output[0]] = arr.astype(np_type[attrs["to"]])
+        elif n.op_type == "Transpose" and src_ok:
+            arr = done[x] if x in done else load(inits[x])
+            done[n.output[0]] = np.ascontiguousarray(np.transpose(arr, attrs.get("perm")))
+        else:
+            keep_nodes.append(n)
+            continue
+        users[x] -= 1
+        if x in done and not users[x]:
+            del done[x]                                      # only needed as the input of this node
+    still_used = {i for n in keep_nodes for i in n.input} | {o.name for o in g.output}
+    data_name = os.path.basename(dst) + ".data"
+    new_inits, off = [], 0
+    with open(os.path.join(os.path.dirname(os.path.abspath(dst)), data_name), "wb") as f:
+        for name, arr in done.items():
+            if name not in still_used:
+                continue
+            t = TensorProto(name=name, dims=arr.shape,
+                            data_type={np.dtype(v): k for k, v in np_type.items()}[arr.dtype])
+            b = arr.tobytes()
+            f.write(b)
+            t.data_location = TensorProto.EXTERNAL
+            for k, v in (("location", data_name), ("offset", str(off)), ("length", str(len(b)))):
+                t.external_data.add(key=k, value=v)
+            new_inits.append(t)
+            off += len(b)
+    kept = [t for t in g.initializer if t.name in still_used]   # these still point to the source data file
+    folded = len(g.node) - len(keep_nodes)
+    del g.node[:]
+    g.node.extend(keep_nodes)
+    del g.initializer[:]
+    g.initializer.extend(kept + new_inits)
+    gone = set(inits) - still_used
+    inputs = [i for i in g.input if i.name not in gone]      # old IR versions also list weights as graph inputs
+    del g.input[:]
+    g.input.extend(inputs)
+    open(dst, "wb").write(m.SerializeToString())
+    return {"folded_nodes": folded, "folded_weights_MB": round(off / 1e6, 1), "kept_weights": len(kept)}
 
 
 class Engine:
@@ -206,11 +314,15 @@ def smolvla(a):
                                       if f.startswith("smolvla_chunk.onnx")) / 1e6, 1)
         for prec in ("fp32", "bf16") if a.bf16 else ("fp32",):
             plan = os.path.join(a.work, f"smolvla_chunk_{prec}.plan")
-            src = onnx_path if prec == "fp32" else os.path.join(a.work, "smolvla_chunk_bf16.onnx")
+            src = onnx_path if prec == "fp32" else os.path.join(a.work, "smolvla_chunk_bf16_folded.onnx")
             try:
                 if not os.path.exists(src):
-                    export_bf16(src)
-                build_s = None if os.path.exists(plan) else round(build_engine(src, plan), 1)
+                    raw = os.path.join(a.work, "smolvla_chunk_bf16.onnx")
+                    if not os.path.exists(raw):
+                        export_bf16(raw)
+                    export["bf16_fold"] = fold_weights(raw, src)
+                level = 1 if prec == "bf16" else None        # bf16 at the default level 3 needed more than 10 GB
+                build_s = None if os.path.exists(plan) else round(build_engine(src, plan, level), 1)
                 eng = Engine(plan)
                 add(f"TensorRT {prec}", lambda x: eng(x)["actions"],
                     {"build_s": build_s, "engine_MB": round(os.path.getsize(plan) / 1e6, 1)})
@@ -296,15 +408,25 @@ def _self_check():
 if __name__ == "__main__":
     _self_check()
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["smolvla", "yolo"])
-    ap.add_argument("model")
-    ap.add_argument("data")
+    ap.add_argument("what", choices=["smolvla", "yolo", "fold", "build"])
+    ap.add_argument("model", help="fold/build: the source ONNX file")
+    ap.add_argument("data", help="fold: the output ONNX file, build: the output .plan")
     ap.add_argument("--work", default="/tmp/trt")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out")
     ap.add_argument("--repo-id", default="go2/scan_v1")
     ap.add_argument("--episodes", default="20,21,22")
     ap.add_argument("--stride", type=int, default=5)
     ap.add_argument("--flow-steps", type=int, default=3)
-    ap.add_argument("--bf16", action="store_true", help="SmolVLA: also a bf16 engine (needs more than 10 GB of RAM)")
+    ap.add_argument("--bf16", action="store_true", help="SmolVLA: also a bf16 engine")
+    ap.add_argument("--opt-level", type=int, help="build: TensorRT builder optimization level (default 3)")
     args = ap.parse_args()
-    (smolvla if args.what == "smolvla" else yolo)(args)
+    if args.what == "fold":
+        print(json.dumps(fold_weights(args.model, args.data)))
+    elif args.what == "build":
+        _mem("start")
+        print(json.dumps({"build_s": round(build_engine(args.model, args.data, args.opt_level), 1),
+                          "engine_MB": round(os.path.getsize(args.data) / 1e6, 1)}))
+    elif not args.out:
+        ap.error("--out is required for smolvla and yolo")
+    else:
+        (smolvla if args.what == "smolvla" else yolo)(args)
