@@ -1,0 +1,68 @@
+{
+ "meta": {
+  "model": "go2_data/team/go2_laptop_test/perception/models/best.pt",
+  "images": 24,
+  "gpu": "NVIDIA H200 MIG 1g.18gb",
+  "onnxruntime": "1.30.0 (onnxruntime-gpu)",
+  "ort_providers": [
+   "TensorrtExecutionProvider",
+   "CUDAExecutionProvider",
+   "CPUExecutionProvider"
+  ],
+  "tensorrt": "11.5.0.63",
+  "torch": "2.12.0+cu130"
+ },
+ "rows": [
+  {
+   "variant": "PyTorch fp32",
+   "inference_ms_median": 3.46,
+   "inference_ms_p90": 3.94,
+   "with_pre_post_ms_median": 4.43,
+   "people": 9,
+   "same_count_as_fp32": 1.0,
+   "mean_best_iou_vs_fp32": 1.0
+  },
+  {
+   "variant": "PyTorch fp16",
+   "inference_ms_median": 3.66,
+   "inference_ms_p90": 3.71,
+   "with_pre_post_ms_median": 4.4,
+   "people": 9,
+   "same_count_as_fp32": 1.0,
+   "mean_best_iou_vs_fp32": 0.997
+  },
+  {
+   "variant": "ONNX (onnxruntime)",
+   "inference_ms_median": 4.23,
+   "inference_ms_p90": 4.32,
+   "with_pre_post_ms_median": 5.37,
+   "people": 9,
+   "same_count_as_fp32": 1.0,
+   "mean_best_iou_vs_fp32": 0.963,
+   "export_s": 4.6,
+   "file_MB": 11.9
+  },
+  {
+   "variant": "TensorRT fp32",
+   "inference_ms_median": 1.73,
+   "inference_ms_p90": 1.73,
+   "with_pre_post_ms_median": 2.52,
+   "people": 9,
+   "same_count_as_fp32": 1.0,
+   "mean_best_iou_vs_fp32": 0.963,
+   "export_s": 134.4,
+   "file_MB": 72.9
+  },
+  {
+   "variant": "TensorRT fp16",
+   "inference_ms_median": 1.28,
+   "inference_ms_p90": 1.29,
+   "with_pre_post_ms_median": 2.06,
+   "people": 9,
+   "same_count_as_fp32": 1.0,
+   "mean_best_iou_vs_fp32": 0.963,
+   "export_s": 265.5,
+   "file_MB": 62.8
+  }
+ ]
+}
