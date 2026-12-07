@@ -92,6 +92,63 @@ Same 184 held-out frames and noise as section 1; all four models measured again 
 The bf16 + 3 flow steps rows (without CUDA graphs) are in the JSON: 57.2 ms for the teacher, 34.8-35.0 ms for the students.
 In bf16 the student weights are 645 MB (teacher 900 MB).
 
+**Smaller students (7 December 2026).** Same recipe with 4 and 2 layers (258M and 226M parameters), raw numbers:
+[`distill_small_scan_v1.json`](distill_small_scan_v1.json). Training took 0.78 s per step for the 4-layer distilled
+student (it shared the GPU with a TensorRT build), 0.31 s for 4 layers on labels only and 0.69 s for 2 layers distilled.
+Same 184 frames and noise; the latencies were measured with nothing else on the GPU.
+
+| Model | Step | Weights fp32 (MB) | MAE vx (m/s) | MAE wz (rad/s) | Turn direction | Latency median / p90 (ms) | Chunks/s |
+|---|---|---|---|---|---|---|---|
+| distilled (4 layers) | fp32 baseline | 1034 | 0.155 | 0.268 | 95% | 83.8 / 84.5 | 11.9 |
+| distilled (4 layers) | bf16 + 3 steps + CUDA graphs | 1034 | 0.142 | 0.245 | 93% | 11.4 / 11.5 | 87.3 |
+| labels only (4 layers) | fp32 baseline | 1034 | 0.158 | 0.278 | 96% | 85.1 / 90.3 | 11.8 |
+| labels only (4 layers) | bf16 + 3 steps + CUDA graphs | 1034 | 0.139 | 0.246 | 96% | 11.5 / 11.5 | 87.3 |
+| distilled (2 layers) | fp32 baseline | 906 | 0.163 | 0.274 | 96% | 70.9 / 71.6 | 14.1 |
+| distilled (2 layers) | bf16 + 3 steps + CUDA graphs | 906 | 0.144 | 0.246 | 95% | 9.9 / 10.0 | 100.5 |
+
+## 4. ONNX and TensorRT (7 December 2026)
+
+Script: [`scripts/export_trt.py`](../../scripts/export_trt.py), raw numbers: [`tensorrt_scan_v1.json`](tensorrt_scan_v1.json),
+[`tensorrt_yolo.json`](tensorrt_yolo.json). TensorRT 11.5.0.63 (`pip install tensorrt-cu13`), torch 2.12, same GPU slice.
+An engine is built for one GPU and TensorRT version: these `.plan` files do not run on another device, they have to be
+built again there from the ONNX file.
+
+### SmolVLA (`smolvla_go2_scan_v1`, 3 flow steps)
+
+The exported graph is `sample_actions` at batch 1: image encoder, VLM, action expert and the 3 flow-matching steps,
+inputs already resized and tokenized. Same 184 held-out frames and noise as section 1. Exported with the new
+`torch.onnx` exporter (`dynamo=True`, 72 s, 1.6 GB with external weights).
+
+| Variant | File (MB) | Diff. to PyTorch fp32 | MAE vx (m/s) | MAE wz (rad/s) | Turn direction | Latency median / p90 (ms) | Chunks/s |
+|---|---|---|---|---|---|---|---|
+| PyTorch fp32 | 1800 | 0.0000 | 0.141 | 0.225 | 99% | 94.3 / 95.8 | 10.6 |
+| PyTorch bf16 autocast | 1800 | 0.0017 | 0.141 | 0.226 | 99% | 56.0 / 57.1 | 17.9 |
+| PyTorch bf16 + CUDA graphs | 1800 | 0.0014 | 0.141 | 0.225 | 99% | 18.9 / 19.0 | 52.9 |
+| **TensorRT fp32** | 1580 (engine) | 0.0002 | 0.141 | 0.225 | 99% | **22.1 / 22.1** | 45.2 |
+
+Building the fp32 engine took 58 s. Its actions are the PyTorch fp32 actions to 0.0002. The bf16 + 3 steps rows here
+(56.0 and 18.9 ms) agree with section 1 (57.7 and 21.1 ms) within run-to-run noise. A half-precision engine is not in
+the table: see "Not done".
+
+### Person detector (`best.pt`, the team's YOLO pose model)
+
+24 Go2 frames from `go2_data/team/yolo_eval`, 640 px, confidence 0.25, Ultralytics' own export. Boxes are compared
+with the PyTorch fp32 model on the same images.
+
+| Variant | Inference median / p90 (ms) | With pre- and postprocessing (ms) | People found | Same count as fp32 | Mean best IoU vs fp32 | File (MB) | Export (s) |
+|---|---|---|---|---|---|---|---|
+| PyTorch fp32 | 3.46 / 3.94 | 4.43 | 9 | 100% | 1.000 | 6 | - |
+| PyTorch fp16 | 3.66 / 3.71 | 4.40 | 9 | 100% | 0.997 | 6 | - |
+| ONNX (onnxruntime-gpu 1.30) | 4.23 / 4.32 | 5.37 | 9 | 100% | 0.963 | 11.9 | 4.6 |
+| TensorRT fp32 | 1.73 / 1.73 | 2.52 | 9 | 100% | 0.963 | 72.9 | 134 |
+| TensorRT fp16 | 1.28 / 1.29 | 2.06 | 9 | 100% | 0.963 | 62.8 | 266 |
+
+The exported models take a fixed 640 × 640 input; PyTorch pads the image only to a multiple of 32. That is the most
+likely reason for the same 0.963 IoU in fp32 and fp16: the boxes move a little, no person is lost or added. Ultralytics
+installed `onnxruntime-gpu` on its own, so the ONNX row ran on the GPU. A first run while a student was training on the
+same GPU was about twice as slow (PyTorch fp32 7.4 ms, TensorRT fp16 3.6 ms) and took 27 minutes to build the fp32
+engine; the table is the second run, with nothing else on the GPU.
+
 ## What the numbers show
 
 - **Precision:** bf16 or fp16 changes the actions by less than 0.002 and saves only 14-38% of the time: at batch 1 the GPU waits
@@ -114,12 +171,27 @@ In bf16 the student weights are 645 MB (teacher 900 MB).
   0.129, wz 0.229 vs 0.238, turn direction 95% vs 96%; one turning frame is 1.4%): the teacher was trained on the same
   labelled episodes, so its actions add little the labels do not already have. The teacher's actions would matter on
   recordings without labels (for example the 23 recordings of 4 December, which have no `cmd_vel`).
+- **Smaller students (4 and 2 layers):** most of the accuracy stays. With 3 flow steps + CUDA graphs, MAE vx is
+  0.139-0.144 (teacher 0.141) and MAE wz 0.245-0.246 (teacher 0.225, 8-layer 0.229); turn direction 93-96% (teacher
+  99%). The 2-layer student runs in 9.9 ms, 2.1× faster than the teacher. Again, training on the teacher's actions and on
+  the labels alone end equal (4 layers: wz 0.245 vs 0.246). On these 184 frames most of the depth is not needed; whether
+  that holds in new rooms is not tested.
+- **TensorRT (SmolVLA):** the fp32 engine is 4.3× faster than PyTorch fp32 (94.3 → 22.1 ms) with the same actions
+  (difference 0.0002), and it needs no C compiler or `torch.compile` at run time. It is still slightly slower than
+  PyTorch bf16 + CUDA graphs (18.9 ms), which runs in half precision; an fp32 engine cannot use the bf16 tensor cores.
+- **TensorRT (person detector):** fp16 is 2.7× faster than PyTorch fp32 for the network (3.46 → 1.28 ms) and 2.2× for
+  the whole call with pre- and postprocessing (4.43 → 2.06 ms), with the same people found on all 24 frames.
 - **Video decoding** competes for the 2.4 CPU cores: the same fp32 model took 300 ms per chunk in `eval_offline.py`
   (decoding frames in between) and 162 ms here (frames decoded beforehand).
 
 ## Not done
 
-- Distillation on unlabelled recordings (teacher actions as the only labels) and smaller students (4 layers).
-- ONNX / TensorRT export (TensorRT is not installed on Kubeflow).
+- Distillation on unlabelled recordings (teacher actions as the only labels).
+- A half-precision TensorRT engine for SmolVLA. TensorRT 11 has no fp16/bf16 builder flag any more; the precision
+  must come from the ONNX types. Converting the fp32 ONNX to fp16 (onnxconverter-common) gave a graph TensorRT rejects
+  (a Div with one fp32 and one fp16 input); bf16 weights without autocast fail in PyTorch already (LeRobot makes some
+  tensors in fp32). Exporting under bf16 autocast works (`--bf16`), but the engine build was killed for memory three
+  times at the notebook's 10 GB, also with nothing else loaded. More RAM, or the build on the target device, would decide it.
+- TensorRT engines for the distilled students, and int8 TensorRT (needs a calibration set).
 - Accuracy of the steps on v0_89 (needs its simulated test set).
 - Time on the robot loop: these are model-only numbers on the server, not end-to-end.

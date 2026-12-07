@@ -1,0 +1,174 @@
+{
+ "meta": {
+  "frames": 184,
+  "gpu": "NVIDIA H200 MIG 1g.18gb",
+  "torch": "2.12.0+cu130",
+  "episodes": [
+   20,
+   21,
+   22
+  ],
+  "turning_frames": 74,
+  "always_stop_mae": [
+   0.383,
+   0.065,
+   0.416
+  ],
+  "student": "first N of 16 VLM and expert layers, VLM frozen, 3000 steps on episodes 0-19, same recipe as distill_scan_v1.json"
+ },
+ "models": {
+  "student4_distill": {
+   "checkpoint": "outputs/student4_distill",
+   "layers": 4,
+   "alpha_teacher": 0.5,
+   "train_steps": 3000,
+   "s_per_step": 0.78,
+   "rows": [
+    {
+     "variant": "fp32 baseline",
+     "flow_steps": 10,
+     "weights_MB": 1033.5,
+     "diff_to_baseline": 0.0,
+     "mae_vx": 0.155,
+     "mae_vy": 0.08,
+     "mae_wz": 0.268,
+     "turn_dir": 0.946,
+     "latency_ms_median": 83.8,
+     "latency_ms_p90": 84.5,
+     "chunks_per_s": 11.9,
+     "extra_gpu_GB": 0.07
+    },
+    {
+     "variant": "bf16 + 3 flow steps",
+     "flow_steps": 3,
+     "weights_MB": 1033.5,
+     "diff_to_baseline": 0.0357,
+     "mae_vx": 0.142,
+     "mae_vy": 0.071,
+     "mae_wz": 0.245,
+     "turn_dir": 0.946,
+     "latency_ms_median": 23.3,
+     "latency_ms_p90": 23.7,
+     "chunks_per_s": 42.9,
+     "extra_gpu_GB": 0.03
+    },
+    {
+     "variant": "bf16 + 3 steps + CUDA graphs",
+     "flow_steps": 3,
+     "weights_MB": 1033.5,
+     "diff_to_baseline": 0.0357,
+     "mae_vx": 0.142,
+     "mae_vy": 0.071,
+     "mae_wz": 0.245,
+     "turn_dir": 0.932,
+     "latency_ms_median": 11.4,
+     "latency_ms_p90": 11.5,
+     "chunks_per_s": 87.3,
+     "extra_gpu_GB": 0.03
+    }
+   ]
+  },
+  "student4_labels": {
+   "checkpoint": "outputs/student4_labels",
+   "layers": 4,
+   "alpha_teacher": 0.0,
+   "train_steps": 3000,
+   "s_per_step": 0.31,
+   "rows": [
+    {
+     "variant": "fp32 baseline",
+     "flow_steps": 10,
+     "weights_MB": 1033.5,
+     "diff_to_baseline": 0.0,
+     "mae_vx": 0.158,
+     "mae_vy": 0.083,
+     "mae_wz": 0.278,
+     "turn_dir": 0.959,
+     "latency_ms_median": 85.1,
+     "latency_ms_p90": 90.3,
+     "chunks_per_s": 11.8,
+     "extra_gpu_GB": 0.07
+    },
+    {
+     "variant": "bf16 + 3 flow steps",
+     "flow_steps": 3,
+     "weights_MB": 1033.5,
+     "diff_to_baseline": 0.0382,
+     "mae_vx": 0.14,
+     "mae_vy": 0.073,
+     "mae_wz": 0.247,
+     "turn_dir": 0.959,
+     "latency_ms_median": 23.8,
+     "latency_ms_p90": 24.3,
+     "chunks_per_s": 42.1,
+     "extra_gpu_GB": 0.03
+    },
+    {
+     "variant": "bf16 + 3 steps + CUDA graphs",
+     "flow_steps": 3,
+     "weights_MB": 1033.5,
+     "diff_to_baseline": 0.0382,
+     "mae_vx": 0.139,
+     "mae_vy": 0.073,
+     "mae_wz": 0.246,
+     "turn_dir": 0.959,
+     "latency_ms_median": 11.5,
+     "latency_ms_p90": 11.5,
+     "chunks_per_s": 87.3,
+     "extra_gpu_GB": 0.03
+    }
+   ]
+  },
+  "student2_distill": {
+   "checkpoint": "outputs/student2_distill",
+   "layers": 2,
+   "alpha_teacher": 0.5,
+   "train_steps": 3000,
+   "s_per_step": 0.69,
+   "rows": [
+    {
+     "variant": "fp32 baseline",
+     "flow_steps": 10,
+     "weights_MB": 905.7,
+     "diff_to_baseline": 0.0,
+     "mae_vx": 0.163,
+     "mae_vy": 0.083,
+     "mae_wz": 0.274,
+     "turn_dir": 0.959,
+     "latency_ms_median": 70.9,
+     "latency_ms_p90": 71.6,
+     "chunks_per_s": 14.1,
+     "extra_gpu_GB": 0.07
+    },
+    {
+     "variant": "bf16 + 3 flow steps",
+     "flow_steps": 3,
+     "weights_MB": 905.7,
+     "diff_to_baseline": 0.0369,
+     "mae_vx": 0.144,
+     "mae_vy": 0.074,
+     "mae_wz": 0.246,
+     "turn_dir": 0.946,
+     "latency_ms_median": 17.5,
+     "latency_ms_p90": 17.6,
+     "chunks_per_s": 57.2,
+     "extra_gpu_GB": 0.03
+    },
+    {
+     "variant": "bf16 + 3 steps + CUDA graphs",
+     "flow_steps": 3,
+     "weights_MB": 905.7,
+     "diff_to_baseline": 0.0368,
+     "mae_vx": 0.144,
+     "mae_vy": 0.074,
+     "mae_wz": 0.246,
+     "turn_dir": 0.946,
+     "latency_ms_median": 9.9,
+     "latency_ms_p90": 10.0,
+     "chunks_per_s": 100.5,
+     "extra_gpu_GB": 0.03
+    }
+   ]
+  }
+ }
+}
