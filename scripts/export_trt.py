@@ -8,11 +8,14 @@
 SmolVLA: the graph is `sample_actions` (image encoder, VLM prefix, expert, the flow-matching loop unrolled for
 --flow-steps steps) at batch 1 with fixed shapes. Image resizing and tokenizing stay in PyTorch before it, as in
 the policy. Every variant sees the same held-out frames and the same noise as scripts/optimize_bench.py.
-Latency is the graph only (no preprocessing), median and p90 after 3 warm-up runs.
+Latency is the graph only, median and p90 after 3 warm-up runs; preprocessing (normalize, tokenize, resize the images,
+copy to the GPU) is timed on its own per frame and written to meta.
 --bf16 also exports the graph under bf16 autocast and builds a bf16 engine. Two things keep that build within the 10 GB
 of RAM of our Kubeflow notebook: the weights are folded to bf16 first (fold_weights), and the builder runs at
 optimization level 1 (peak 4.6 GB; level 2 and the default 3 went past 10 GB). It can also be built on its own:
     python scripts/export_trt.py build /tmp/trt/smolvla_chunk_bf16_folded.onnx /tmp/trt/smolvla_chunk_bf16.plan --opt-level 1
+--int8: run `quantize` first (same arguments as smolvla). It calibrates int8 Q/DQ nodes on frames of training episodes
+(--calib-episodes) with onnxruntime and writes smolvla_chunk_int8.onnx next to the fp32 ONNX in --work.
 YOLO: Ultralytics' own ONNX and TensorRT export at 640 px; boxes are compared with the PyTorch fp32 model.
 """
 import argparse
@@ -156,6 +159,34 @@ def fold_weights(src, dst):
     return {"folded_nodes": folded, "folded_weights_MB": round(off / 1e6, 1), "kept_weights": len(kept)}
 
 
+def quantize(src, dst, inputs):
+    """int8 Q/DQ graph for TensorRT: per-channel int8 weights and int8 activations for the MatMuls with a weight,
+    symmetric (TensorRT has no zero points), everything else stays fp32. Calibrated with onnxruntime (min/max)."""
+    from onnxruntime.quantization import (CalibrationDataReader, CalibrationMethod, QuantFormat, QuantType,
+                                          quantize_static)
+    folded = src.replace(".onnx", "_folded.onnx")
+    if not os.path.exists(folded):                           # weights straight into the MatMul, not behind a Transpose,
+        fold_weights(src, folded)                            # so the quantizer treats them as weights
+
+    class Reader(CalibrationDataReader):
+        def __init__(self):
+            self.it = iter(inputs)
+
+        def get_next(self):
+            return next(self.it, None)
+
+    t = time.time()
+    quantize_static(folded, dst, Reader(), quant_format=QuantFormat.QDQ, op_types_to_quantize=["MatMul", "Gemm"],
+                    per_channel=True, activation_type=QuantType.QInt8, weight_type=QuantType.QInt8,
+                    calibrate_method=CalibrationMethod.MinMax, use_external_data_format=True,
+                    calibration_providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+                    extra_options={"ActivationSymmetric": True, "WeightSymmetric": True, "MatMulConstBOnly": True,
+                                   "QuantizeBias": False,   # TensorRT has no int32 dequantize
+                                   "CalibMaxIntermediateOutputs": 2})
+    _mem("quantized")
+    return {"quantize_s": round(time.time() - t, 1), "calib_frames": len(inputs)}
+
+
 class Engine:
     """Runs a TensorRT engine on torch CUDA tensors, keyed by input name."""
 
@@ -207,22 +238,36 @@ def smolvla(a):
     pre, post = make_pre_post_processors(p.config, pretrained_path=a.model)
     adim = p.config.action_feature.shape[0]
 
-    ds = LeRobotDataset(a.repo_id, root=a.data, episodes=[int(x) for x in a.episodes.split(",")], video_backend="pyav")
+    calib = a.what == "quantize"                            # int8 calibration: frames of training episodes, not the test ones
+    eps = a.calib_episodes if calib else a.episodes
+    ds = LeRobotDataset(a.repo_id, root=a.data, episodes=[int(x) for x in eps.split(",")], video_backend="pyav")
     keys = [k for k in p.config.input_features if k in ds.features]
     g = torch.Generator(device="cuda").manual_seed(0)
-    frames, true = [], []
+    frames, true, prep = [], [], []
     with torch.no_grad():
-        for i in range(0, len(ds), a.stride):
-            it = ds[i]
-            b = pre({**{k: it[k] for k in keys}, "task": it["task"]})
+        for i in range(0, len(ds), a.stride * 4 if calib else a.stride):
+            it = ds[i]                                      # video decoding: not timed, the robot gets raw frames
+            torch.cuda.synchronize()
+            t = time.perf_counter()                         # preprocessing as on the robot: normalize, tokenize,
+            b = pre({**{k: it[k] for k in keys}, "task": it["task"]})   # resize and pad the images, to the GPU
             imgs, masks = p.prepare_images(b)
+            state = p.prepare_state(b)
+            torch.cuda.synchronize()
+            prep.append(time.perf_counter() - t)
             x = {f"img{j}": t for j, t in enumerate(imgs)} | {f"mask{j}": m for j, m in enumerate(masks)}
             x |= {"tokens": b["observation.language.tokens"], "lang_mask": b["observation.language.attention_mask"],
-                  "state": p.prepare_state(b),
+                  "state": state,
                   "noise": torch.randn(1, p.config.chunk_size, p.config.max_action_dim, device="cuda", generator=g)}
             frames.append(x)
             true.append(it["action"].numpy()[:3])
     true = np.array(true)
+    if calib:
+        inputs = [{k: v.cpu().numpy() for k, v in x.items()} for x in frames]
+        del p, frames
+        torch.cuda.empty_cache()
+        out = quantize(os.path.join(a.work, "smolvla_chunk.onnx"), os.path.join(a.work, "smolvla_chunk_int8.onnx"), inputs)
+        print(json.dumps({**out, "calib_episodes": eps}), flush=True)
+        return
     n_img = sum(k.startswith("img") for k in frames[0])
     names = list(frames[0])
 
@@ -312,10 +357,13 @@ def smolvla(a):
     if "exporter" in export:
         export["onnx_MB"] = round(sum(os.path.getsize(os.path.join(a.work, f)) for f in os.listdir(a.work)
                                       if f.startswith("smolvla_chunk.onnx")) / 1e6, 1)
-        for prec in ("fp32", "bf16") if a.bf16 else ("fp32",):
+        for prec in ["fp32"] + ["bf16"] * a.bf16 + ["int8"] * a.int8:
             plan = os.path.join(a.work, f"smolvla_chunk_{prec}.plan")
-            src = onnx_path if prec == "fp32" else os.path.join(a.work, "smolvla_chunk_bf16_folded.onnx")
+            src = {"fp32": onnx_path, "bf16": os.path.join(a.work, "smolvla_chunk_bf16_folded.onnx"),
+                   "int8": os.path.join(a.work, "smolvla_chunk_int8.onnx")}[prec]
             try:
+                if prec == "int8" and not os.path.exists(src):
+                    raise RuntimeError("no int8 ONNX: run the quantize command first")
                 if not os.path.exists(src):
                     raw = os.path.join(a.work, "smolvla_chunk_bf16.onnx")
                     if not os.path.exists(raw):
@@ -330,7 +378,9 @@ def smolvla(a):
                 rows.append({"variant": f"TensorRT {prec}", "error": f"{type(e).__name__}: {str(e)[:300]}"})
                 print(json.dumps(rows[-1]), flush=True)
 
+    prep = np.sort(prep[3:]) * 1000
     meta = {"checkpoint": a.model, "frames": len(frames), "turning_frames": int((np.abs(true[:, 2]) > 0.2).sum()),
+            "preprocess_ms_median": round(float(np.median(prep)), 1), "preprocess_ms_p90": round(float(prep[int(len(prep) * 0.9)]), 1),
             "gpu": torch.cuda.get_device_name(), "torch": torch.__version__, **export}
     try:
         meta["tensorrt"] = _trt()[0].__version__
@@ -408,7 +458,7 @@ def _self_check():
 if __name__ == "__main__":
     _self_check()
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["smolvla", "yolo", "fold", "build"])
+    ap.add_argument("what", choices=["smolvla", "yolo", "fold", "build", "quantize"])
     ap.add_argument("model", help="fold/build: the source ONNX file")
     ap.add_argument("data", help="fold: the output ONNX file, build: the output .plan")
     ap.add_argument("--work", default="/tmp/trt")
@@ -419,6 +469,8 @@ if __name__ == "__main__":
     ap.add_argument("--flow-steps", type=int, default=3)
     ap.add_argument("--bf16", action="store_true", help="SmolVLA: also a bf16 engine")
     ap.add_argument("--opt-level", type=int, help="build: TensorRT builder optimization level (default 3)")
+    ap.add_argument("--int8", action="store_true", help="SmolVLA: also the int8 engine (run quantize first)")
+    ap.add_argument("--calib-episodes", default="0,5,10,15", help="quantize: training episodes for calibration")
     args = ap.parse_args()
     if args.what == "fold":
         print(json.dumps(fold_weights(args.model, args.data)))
@@ -426,6 +478,8 @@ if __name__ == "__main__":
         _mem("start")
         print(json.dumps({"build_s": round(build_engine(args.model, args.data, args.opt_level), 1),
                           "engine_MB": round(os.path.getsize(args.data) / 1e6, 1)}))
+    elif args.what == "quantize":                             # same arguments as smolvla; needs its fp32 ONNX in --work
+        smolvla(args)
     elif not args.out:
         ap.error("--out is required for smolvla and yolo")
     else:

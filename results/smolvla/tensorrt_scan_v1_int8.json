@@ -1,0 +1,106 @@
+{
+ "meta": {
+  "checkpoint": "outputs/smolvla_go2_scan_v1/checkpoints/010000/pretrained_model",
+  "frames": 184,
+  "turning_frames": 74,
+  "preprocess_ms_median": 1.5,
+  "preprocess_ms_p90": 2.5,
+  "gpu": "NVIDIA H200 MIG 1g.18gb",
+  "torch": "2.12.0+cu130",
+  "exporter": "reused",
+  "onnx_MB": 1600.0,
+  "tensorrt": "11.5.0.63",
+  "int8": {
+   "tool": "onnxruntime quantize_static (QDQ, MinMax, symmetric, per-channel weights, MatMuls with a weight only, biases fp32)",
+   "calib_episodes": "0,5,10,15",
+   "calib_frames": 99,
+   "quantize_s": 64.3,
+   "quantize_peak_RAM_GB": 5.7,
+   "build_s": 34.8,
+   "build_peak_RAM_GB": 4.1,
+   "opt_level": 3,
+   "first_try": "TensorRT rejected int32 bias dequantize nodes; fixed with QuantizeBias False"
+  },
+  "note": "int8 engine built in its own process; fp32 and bf16 engines reused from the earlier runs"
+ },
+ "rows": [
+  {
+   "variant": "PyTorch fp32",
+   "flow_steps": 3,
+   "diff_to_torch_fp32": 0.0,
+   "mae_vx": 0.141,
+   "mae_vy": 0.07,
+   "mae_wz": 0.225,
+   "turn_dir": 0.986,
+   "latency_ms_median": 93.3,
+   "latency_ms_p90": 94.3,
+   "chunks_per_s": 10.7
+  },
+  {
+   "variant": "PyTorch bf16 autocast",
+   "flow_steps": 3,
+   "diff_to_torch_fp32": 0.0017,
+   "mae_vx": 0.141,
+   "mae_vy": 0.07,
+   "mae_wz": 0.226,
+   "turn_dir": 0.986,
+   "latency_ms_median": 55.6,
+   "latency_ms_p90": 57.1,
+   "chunks_per_s": 18.0
+  },
+  {
+   "variant": "PyTorch bf16 + CUDA graphs (torch.compile)",
+   "flow_steps": 3,
+   "diff_to_torch_fp32": 0.0014,
+   "mae_vx": 0.141,
+   "mae_vy": 0.07,
+   "mae_wz": 0.225,
+   "turn_dir": 0.986,
+   "latency_ms_median": 19.0,
+   "latency_ms_p90": 19.0,
+   "chunks_per_s": 52.6
+  },
+  {
+   "variant": "TensorRT fp32",
+   "flow_steps": 3,
+   "build_s": null,
+   "engine_MB": 1580.1,
+   "diff_to_torch_fp32": 0.0002,
+   "mae_vx": 0.141,
+   "mae_vy": 0.07,
+   "mae_wz": 0.225,
+   "turn_dir": 0.986,
+   "latency_ms_median": 22.2,
+   "latency_ms_p90": 22.3,
+   "chunks_per_s": 45.0
+  },
+  {
+   "variant": "TensorRT bf16",
+   "flow_steps": 3,
+   "build_s": null,
+   "engine_MB": 892.8,
+   "diff_to_torch_fp32": 0.0017,
+   "mae_vx": 0.141,
+   "mae_vy": 0.07,
+   "mae_wz": 0.225,
+   "turn_dir": 0.986,
+   "latency_ms_median": 11.9,
+   "latency_ms_p90": 12.0,
+   "chunks_per_s": 84.0
+  },
+  {
+   "variant": "TensorRT int8",
+   "flow_steps": 3,
+   "build_s": null,
+   "engine_MB": 554.2,
+   "diff_to_torch_fp32": 0.1504,
+   "mae_vx": 0.186,
+   "mae_vy": 0.069,
+   "mae_wz": 0.351,
+   "turn_dir": 0.905,
+   "latency_ms_median": 14.0,
+   "latency_ms_p90": 14.1,
+   "chunks_per_s": 71.4
+  }
+ ]
+}
