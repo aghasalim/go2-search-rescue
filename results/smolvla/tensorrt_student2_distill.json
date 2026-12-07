@@ -1,0 +1,86 @@
+{
+ "meta": {
+  "checkpoint": "outputs/student2_distill",
+  "frames": 184,
+  "turning_frames": 74,
+  "preprocess_ms_median": 2.0,
+  "preprocess_ms_p90": 95.6,
+  "gpu": "NVIDIA H200 MIG 1g.18gb",
+  "torch": "2.12.0+cu130",
+  "exporter": "dynamo",
+  "export_s": 12.1,
+  "onnx_MB": 684.2,
+  "bf16_fold": {
+   "folded_nodes": 201,
+   "folded_weights_MB": 242.2,
+   "kept_weights": 208
+  },
+  "tensorrt": "11.5.0.63"
+ },
+ "rows": [
+  {
+   "variant": "PyTorch fp32",
+   "flow_steps": 3,
+   "diff_to_torch_fp32": 0.0,
+   "mae_vx": 0.144,
+   "mae_vy": 0.074,
+   "mae_wz": 0.245,
+   "turn_dir": 0.946,
+   "latency_ms_median": 59.5,
+   "latency_ms_p90": 60.6,
+   "chunks_per_s": 16.8
+  },
+  {
+   "variant": "PyTorch bf16 autocast",
+   "flow_steps": 3,
+   "diff_to_torch_fp32": 0.0012,
+   "mae_vx": 0.144,
+   "mae_vy": 0.074,
+   "mae_wz": 0.246,
+   "turn_dir": 0.946,
+   "latency_ms_median": 17.1,
+   "latency_ms_p90": 18.4,
+   "chunks_per_s": 58.5
+  },
+  {
+   "variant": "PyTorch bf16 + CUDA graphs (torch.compile)",
+   "flow_steps": 3,
+   "diff_to_torch_fp32": 0.0011,
+   "mae_vx": 0.144,
+   "mae_vy": 0.074,
+   "mae_wz": 0.246,
+   "turn_dir": 0.946,
+   "latency_ms_median": 8.9,
+   "latency_ms_p90": 9.0,
+   "chunks_per_s": 112.4
+  },
+  {
+   "variant": "TensorRT fp32",
+   "flow_steps": 3,
+   "build_s": 23.0,
+   "engine_MB": 683.4,
+   "diff_to_torch_fp32": 0.0001,
+   "mae_vx": 0.144,
+   "mae_vy": 0.074,
+   "mae_wz": 0.245,
+   "turn_dir": 0.946,
+   "latency_ms_median": 13.5,
+   "latency_ms_p90": 13.5,
+   "chunks_per_s": 74.1
+  },
+  {
+   "variant": "TensorRT bf16",
+   "flow_steps": 3,
+   "build_s": 12.2,
+   "engine_MB": 442.0,
+   "diff_to_torch_fp32": 0.0014,
+   "mae_vx": 0.144,
+   "mae_vy": 0.074,
+   "mae_wz": 0.245,
+   "turn_dir": 0.946,
+   "latency_ms_median": 5.9,
+   "latency_ms_p90": 6.0,
+   "chunks_per_s": 169.5
+  }
+ ]
+}

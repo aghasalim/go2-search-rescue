@@ -58,7 +58,8 @@ Out of scope: real disaster conditions, outdoor use, medical triage, and any lea
 - **Export (step 6), ONNX and TensorRT:** [`scripts/export_trt.py`](scripts/export_trt.py), results in
   [`results/smolvla/optimize.md`](results/smolvla/optimize.md#4-onnx-and-tensorrt-7-december-2026).
   SmolVLA `scan_v1` as a TensorRT bf16 engine: 96 → 12 ms per chunk (fp32 engine 22 ms), same accuracy. The person
-  detector as a TensorRT fp16 engine: 3.5 → 1.3 ms, same detections.
+  detector as a TensorRT fp16 engine: 3.5 → 1.3 ms, same detections. The 2-layer student as a bf16 engine: 5.9 ms per chunk, about 8 ms
+  with preprocessing. int8 was slower than bf16 and less accurate.
 - **Smaller students:** 4- and 2-layer students of `scan_v1` keep most of the accuracy (MAE wz 0.245 vs 0.225 for the
   teacher) at 11.4 and 9.9 ms per chunk (teacher 20.7 ms).
 

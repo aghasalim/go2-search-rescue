@@ -147,6 +147,52 @@ the Orin) may be a little faster still. What did not work before: converting the
 onnxconverter-common (TensorRT rejected a Div with one fp32 and one fp16 input) and bf16 weights without autocast
 (LeRobot makes some tensors in fp32).
 
+### int8 engine (teacher)
+
+Raw numbers: [`tensorrt_scan_v1_int8.json`](tensorrt_scan_v1_int8.json) (a full run; the other rows agree with the
+table above within 2.5 ms). `export_trt.py quantize` adds int8 Q/DQ nodes with onnxruntime: per-channel int8
+weights and int8 activations for every MatMul with a weight, symmetric as TensorRT needs, biases and all other layers in
+fp32. Calibrated on 99 frames of training episodes 0, 5, 10, 15 (not the test episodes), 64 s, peak 5.7 GB. The engine
+built at the default level in 35 s (peak 4.1 GB). First try: TensorRT rejected the int32 bias nodes onnxruntime makes
+by default (`QuantizeBias: False` fixed it).
+
+| Variant | Engine (MB) | Diff. to PyTorch fp32 | MAE vx (m/s) | MAE wz (rad/s) | Turn direction | Latency median / p90 (ms) |
+|---|---|---|---|---|---|---|
+| TensorRT bf16 | 893 | 0.0017 | 0.141 | 0.225 | 99% | **11.9 / 12.0** |
+| TensorRT int8 | 554 | 0.1504 | 0.186 | 0.351 | 90% | 14.0 / 14.1 |
+
+int8 is worse on both counts: slower than bf16, because everything except those MatMuls stays fp32, and less accurate
+(wz error +56%, 8 points fewer turns in the right direction). The actions drift because the activations are rounded to
+256 levels at every MatMul through 3 flow steps. Better int8 would need quantization-aware training or int8 weights
+with bf16 activations, which is not done. On this GPU bf16 is the choice.
+
+### Distilled students (section 3) as engines
+
+Same frames, script and settings, raw numbers: [`tensorrt_student2_distill.json`](tensorrt_student2_distill.json),
+[`tensorrt_student4_distill.json`](tensorrt_student4_distill.json). Export 12 s (2 layers) and 17 s (4 layers); the
+bf16 engines built at level 1 inside the benchmark run, with the PyTorch model loaded, without running out of memory.
+
+| Model | Variant | Engine (MB) | MAE wz (rad/s) | Turn direction | Latency median / p90 (ms) | Chunks/s |
+|---|---|---|---|---|---|---|
+| Teacher (16 layers) | TensorRT bf16 | 893 | 0.225 | 99% | 11.9 / 12.0 | 84.0 |
+| 4 layers, distilled | PyTorch fp32 | - | 0.245 | 95% | 63.6 / 64.1 | 15.7 |
+| 4 layers, distilled | PyTorch bf16 + CUDA graphs | - | 0.245 | 93% | 10.3 / 10.3 | 97.1 |
+| 4 layers, distilled | TensorRT fp32 | 812 | 0.245 | 95% | 14.7 / 14.7 | 68.0 |
+| 4 layers, distilled | **TensorRT bf16** | 507 | 0.245 | 95% | **6.7 / 6.8** | 149.3 |
+| 2 layers, distilled | PyTorch fp32 | - | 0.245 | 95% | 59.5 / 60.6 | 16.8 |
+| 2 layers, distilled | PyTorch bf16 + CUDA graphs | - | 0.246 | 95% | 8.9 / 9.0 | 112.4 |
+| 2 layers, distilled | TensorRT fp32 | 683 | 0.245 | 95% | 13.5 / 13.5 | 74.1 |
+| 2 layers, distilled | **TensorRT bf16** | 442 | 0.245 | 95% | **5.9 / 6.0** | 169.5 |
+
+The engines give the same actions as the students' PyTorch fp32 (difference 0.0001 for fp32, 0.0014 for bf16). The
+2-layer engine is 2× faster than the teacher's bf16 engine and 10× faster than the 2-layer student in PyTorch fp32. The
+gain from 16 to 2 layers is smaller than the layer count suggests: the image encoder (not cut) is a fixed cost.
+
+**Preprocessing** (normalize, tokenize the task, resize and pad the images, copy to the GPU; timed per frame in the
+same runs): median 1.6 and 2.0 ms. The p90 was 3.3 ms in one run and 96 ms in the other; that run shared the 2.4 CPU
+cores with other work for a while, so the tail depends on what else runs on the CPU. With the 2-layer bf16 engine the
+whole policy step after the camera frame arrives is about 8 ms on this GPU (2 ms preprocessing + 6 ms model).
+
 ### Person detector (`best.pt`, the team's YOLO pose model)
 
 24 Go2 frames from `go2_data/team/yolo_eval`, 640 px, confidence 0.25, Ultralytics' own export. Boxes are compared
@@ -197,6 +243,9 @@ engine; the table is the second run, with nothing else on the GPU.
   PyTorch fp32 (95.8 ms) and 1.6× faster than PyTorch bf16 + CUDA graphs (18.9 ms), with the same accuracy. It needs no
   C compiler or `torch.compile` at run time. The fp32 engine (22.2 ms) gives the same actions as PyTorch fp32 to
   0.0002, but cannot use the bf16 tensor cores.
+- **TensorRT (students, int8):** the 2-layer student's bf16 engine runs a chunk in 5.9 ms, the 4-layer one in 6.7 ms,
+  with the students' accuracy. With 2 ms of preprocessing the whole policy step is about 8 ms here. int8 (teacher)
+  is slower than bf16 (14.0 vs 11.9 ms) and clearly less accurate (turn direction 90% vs 99%).
 - **TensorRT (person detector):** fp16 is 2.7× faster than PyTorch fp32 for the network (3.46 → 1.28 ms) and 2.2× for
   the whole call with pre- and postprocessing (4.43 → 2.06 ms), with the same people found on all 24 frames.
 - **Video decoding** competes for the 2.4 CPU cores: the same fp32 model took 300 ms per chunk in `eval_offline.py`
@@ -206,6 +255,7 @@ engine; the table is the second run, with nothing else on the GPU.
 
 - Distillation on unlabelled recordings (teacher actions as the only labels).
 - The bf16 engine at the default optimization level (needs more than 10 GB of RAM to build).
-- TensorRT engines for the distilled students, and int8 TensorRT (needs a calibration set).
 - Accuracy of the steps on v0_89 (needs its simulated test set).
-- Time on the robot loop: these are model-only numbers on the server, not end-to-end.
+- Time on the robot loop: these are server numbers (model + preprocessing), not the Orin with ROS in the loop. The
+  engines have to be built again on the Orin (`export_trt.py smolvla ... --bf16`).
+- int8 with less accuracy loss (quantization-aware training, or int8 weights only).
