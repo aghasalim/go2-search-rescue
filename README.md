@@ -1,5 +1,9 @@
 # Go2 Search & Rescue Mapping
 
+![A legged robot finds a person under debris; overlay with map, path and camera-language-action pipeline](docs/banner.jpg)
+
+*Illustration, AI-generated (not a photo of our robot or test site).*
+
 HOWEST Edge-AI & Robotics (Fall 2026). A Unitree Go2 Air searches an unknown classroom, finds a person lying on the floor, and shows a rescuer a live map with obstacles and a walkable path to each person.
 
 **Deadline: 18 December 2026** (demo to the lecturers). Lecturers: Paula Acuna and Arne Bauwens. Team: Aghasalim Mustafazada, Rafael Aldaz, Pawel Zlotkowski.
