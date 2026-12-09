@@ -54,7 +54,10 @@ def main():
         ok = sum(v for (l, n, p), v in conf.items() if keep(n) and l == p)
         print(f"\n{subset}: {ok}/{tot} = {ok / max(tot, 1):.1%}")
         for lab in ("lying", "sitting", "standing"):
-            got = Counter({p: v for (l, n, p), v in conf.items() if l == lab and keep(n)})
+            got = Counter()
+            for (l, n, p), v in conf.items():
+                if l == lab and keep(n):
+                    got[p] += v
             if got:
                 print(f"  {lab:9s} n={sum(got.values()):3d}  right {got[lab]:3d}  " +
                       "  ".join(f"->{p} {v}" for p, v in got.items() if p != lab))
