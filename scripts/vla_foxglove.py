@@ -94,6 +94,19 @@ class Robot:
         await self.ws.send(b"\x01" + struct.pack("<I", 1) + twist_cdr(*a))
 
 
+def approach_cmd(boxes, stop_area, v=0.2, k_turn=1.5):
+    """Person boxes (x1, y1, x2, y2) as fractions of the image -> (vx, vy, wz), area of the biggest.
+    Turn to centre the biggest person, walk when roughly centred, stop once the box is big (close)."""
+    if not boxes:
+        return ZERO, 0.0
+    x1, y1, x2, y2 = max(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+    area = (x2 - x1) * (y2 - y1)
+    err = 0.5 - (x1 + x2) / 2              # > 0: person left of centre -> turn left (+wz)
+    if area >= stop_area:
+        return ZERO, area
+    return (v if abs(err) < 0.15 else 0.0, 0.0, k_turn * err), area
+
+
 def load(model, replan, steps):
     from lerobot.policies.factory import make_pre_post_processors
     from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
@@ -115,7 +128,7 @@ def infer(policy, post, x):
 
 async def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("model")
+    ap.add_argument("model", nargs="?", default="")
     ap.add_argument("--robot", default="10.32.1.59")
     ap.add_argument("--ns", default="/go2_01")
     ap.add_argument("--drive", action="store_true", help="publish commands (default: log only)")
@@ -127,26 +140,37 @@ async def main():
     ap.add_argument("--stop-at", type=float, default=0.75)   # same as robot.launch.py
     ap.add_argument("--slow-at", type=float, default=1.3)
     ap.add_argument("--task", default=TASK)
+    ap.add_argument("--approach", metavar="YOLO_PT", help="no VLA: walk to the nearest person (YOLO person boxes)")
+    ap.add_argument("--stop-area", type=float, default=0.25, help="approach: stop when the box covers this much")
     a = ap.parse_args()
 
     t = time.monotonic()
-    policy, pre, post, dev = load(os.path.expanduser(a.model), a.replan, a.steps)
-    print(f"model on {dev} in {time.monotonic() - t:.0f} s, {'DRIVING' if a.drive else 'DRY RUN (log only)'}")
+    if a.approach:
+        from ultralytics import YOLO
+        yolo, dev = YOLO(os.path.expanduser(a.approach)), "mps" if torch.backends.mps.is_available() else "cpu"
+    else:
+        policy, pre, post, dev = load(os.path.expanduser(a.model), a.replan, a.steps)
+    print(f"{'approach' if a.approach else 'model'} on {dev} in {time.monotonic() - t:.0f} s, {'DRIVING' if a.drive else 'DRY RUN (log only)'}")
 
     async with websockets.connect(f"ws://{a.robot}:8765", max_size=None,
                                   subprotocols=["foxglove.sdk.v1", "foxglove.websocket.v1"]) as ws:
         bot = Robot(ws, a.ns)
         await bot.setup(a.drive)
         rx = asyncio.create_task(bot.receive())
-        prev, n, zeros = ZERO, 0, 0
+        prev, n, zeros, area = ZERO, 0, 0, 0.0
         try:
             while True:
                 t0 = time.monotonic()
                 if bot.frame is None or t0 - bot.frame_t > 0.5:
                     if n % 10 == 0:
                         print("waiting for camera frames")
-                    policy.reset()
+                    if not a.approach:
+                        policy.reset()
                     act, lat = ZERO, 0.0
+                elif a.approach:
+                    r = yolo(bot.frame[:, :, ::-1], classes=[0], conf=0.4, verbose=False, device=dev)[0]
+                    act, area = approach_cmd([tuple(b) for b in r.boxes.xyxyn.tolist()], a.stop_area)
+                    lat = time.monotonic() - t0
                 else:
                     img = torch.from_numpy(bot.frame).permute(2, 0, 1).float() / 255.0
                     x = pre({"observation.images.camera1": img,
@@ -163,6 +187,8 @@ async def main():
                 zeros = 0 if any(out) else zeros + 1
                 prev, n = act, n + 1
                 if n % 10 == 0:
+                    if a.approach:
+                        print(f"person box {area:.2f} of image" if area else "no person", end=" | ")
                     print(f"model vx {act[0]:+.2f} vy {act[1]:+.2f} wz {act[2]:+.2f} -> {'sent' if a.drive else 'would send'} "
                           f"{out[0]:+.2f} {out[1]:+.2f} {out[2]:+.2f}  ({lat * 1000:.0f} ms)")
                 await asyncio.sleep(max(0.0, 1.0 / a.rate - (time.monotonic() - t0)))
@@ -174,6 +200,10 @@ async def main():
 
 
 if __name__ == "__main__":
+    assert approach_cmd([], 0.25) == (ZERO, 0.0)
+    assert approach_cmd([(0.0, 0.4, 0.2, 0.6)], 0.25)[0][2] > 0      # person on the left -> turn left
+    assert approach_cmd([(0.45, 0.4, 0.55, 0.6)], 0.25)[0][0] == 0.2  # centred and far -> walk
+    assert approach_cmd([(0.0, 0.0, 1.0, 0.5)], 0.25)[0] == ZERO      # close -> stop
     assert len(twist_cdr(0.1, 0, 0.2)) == 52 and struct.unpack("<6d", twist_cdr(0.1, 0, 0.2)[4:])[5] == 0.2
     try:
         asyncio.run(main())
