@@ -147,6 +147,7 @@ async def main():
                     help="approach: also go to standing people (default: only lying ones, wider than tall)")
     ap.add_argument("--search-w", type=float, default=0.3, help="approach: turn rate (rad/s) while nobody is seen")
     ap.add_argument("--search-time", type=float, default=120.0, help="approach: give up searching after this (s)")
+    ap.add_argument("--speed", type=float, default=0.3, help="approach: walking speed (m/s), half of it near the person")
     ap.add_argument("--wander", type=float, default=5.0,
                     help="approach: after a full turn with nobody seen, walk straight this long (s), then look again")
     a = ap.parse_args()
@@ -181,7 +182,7 @@ async def main():
                     boxes = [tuple(b) for b in r.boxes.xyxyn.tolist()]
                     if not a.any_pose:                # lying = wider than tall in pixels; skips the spotters
                         boxes = [b for b in boxes if (b[2] - b[0]) * W > (b[3] - b[1]) * H]
-                    act, area = approach_cmd(boxes, a.stop_area)
+                    act, area = approach_cmd(boxes, a.stop_area, v=a.speed)
                     close = close + 1 if area >= a.stop_area else 0
                     if area:
                         last_seen = t0
@@ -195,7 +196,7 @@ async def main():
                         searching = t0 - max(start, last_seen)
                         turn = 2 * math.pi / a.search_w            # one full turn
                         walk = (searching % (turn + a.wander)) >= turn
-                        act = ZERO if searching > a.search_time else (0.3, 0.0, 0.0) if walk else (0.0, 0.0, a.search_w)
+                        act = ZERO if searching > a.search_time else (a.speed, 0.0, 0.0) if walk else (0.0, 0.0, a.search_w)
                     # walking but the person does not get bigger: the robot's own obstacle avoidance holds it
                     if act[0] > 0 and fwd_since is None:
                         fwd_since, fwd_area = t0, area
