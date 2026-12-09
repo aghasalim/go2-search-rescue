@@ -104,6 +104,7 @@ def approach_cmd(boxes, stop_area, v=0.2, k_turn=1.5):
     err = 0.5 - (x1 + x2) / 2              # > 0: person left of centre -> turn left (+wz)
     if area >= stop_area:
         return ZERO, area
+    v = v if area < stop_area / 2 else v / 2      # slow down for the last part
     return (v if abs(err) < 0.15 else 0.0, 0.0, k_turn * err), area
 
 
@@ -141,7 +142,9 @@ async def main():
     ap.add_argument("--slow-at", type=float, default=1.3)
     ap.add_argument("--task", default=TASK)
     ap.add_argument("--approach", metavar="YOLO_PT", help="no VLA: walk to the nearest person (YOLO person boxes)")
-    ap.add_argument("--stop-area", type=float, default=0.25, help="approach: stop when the box covers this much")
+    ap.add_argument("--stop-area", type=float, default=0.4, help="approach: stop when the box covers this much")
+    ap.add_argument("--any-pose", action="store_true",
+                    help="approach: also go to standing people (default: only lying ones, wider than tall)")
     ap.add_argument("--search-w", type=float, default=0.3, help="approach: turn rate (rad/s) while nobody is seen")
     ap.add_argument("--search-time", type=float, default=40.0, help="approach: give up searching after this (s)")
     a = ap.parse_args()
@@ -160,7 +163,7 @@ async def main():
         await bot.setup(a.drive)
         rx = asyncio.create_task(bot.receive())
         prev, n, zeros, area = ZERO, 0, 0, 0.0
-        start, last_seen, arrived = time.monotonic(), -1e9, False
+        start, last_seen, arrived, close = time.monotonic(), -1e9, False, 0
         try:
             while True:
                 t0 = time.monotonic()
@@ -172,14 +175,19 @@ async def main():
                     act, lat = ZERO, 0.0
                 elif a.approach:
                     r = yolo(bot.frame[:, :, ::-1], classes=[0], conf=0.4, verbose=False, device=dev)[0]
-                    act, area = approach_cmd([tuple(b) for b in r.boxes.xyxyn.tolist()], a.stop_area)
+                    boxes = [tuple(b) for b in r.boxes.xyxyn.tolist()]
+                    if not a.any_pose:                # lying = wider than tall in pixels; skips the spotters
+                        boxes = [b for b in boxes if (b[2] - b[0]) * W > (b[3] - b[1]) * H]
+                    act, area = approach_cmd(boxes, a.stop_area)
+                    close = close + 1 if area >= a.stop_area else 0
                     if area:
                         last_seen = t0
                     if arrived:                       # stay stopped once there
                         act = ZERO
-                    elif area >= a.stop_area:
+                    elif close >= 3:                  # close in 3 frames in a row, not one flicker
                         arrived = True
-                        print("FOUND YOU: stopped")
+                        print(f"FOUND YOU: stopped, boxes {[[round(v, 2) for v in bx] for bx in boxes]}")
+                        r.save(filename=f"found_{time.strftime('%H%M%S')}.jpg")   # what it stopped at
                     elif not area and t0 - last_seen > 1.0:   # nobody for 1 s: turn on the spot to look
                         act = (0.0, 0.0, a.search_w) if t0 - start < a.search_time else ZERO
                     lat = time.monotonic() - t0
@@ -200,7 +208,7 @@ async def main():
                 prev, n = act, n + 1
                 if n % 10 == 0:
                     if a.approach:
-                        print(f"person box {area:.2f} of image" if area else "no person, searching", end=" | ")
+                        print("ARRIVED" if arrived else f"person box {area:.2f}" if area else "no person, searching", end=" | ")
                     print(f"model vx {act[0]:+.2f} vy {act[1]:+.2f} wz {act[2]:+.2f} -> {'sent' if a.drive else 'would send'} "
                           f"{out[0]:+.2f} {out[1]:+.2f} {out[2]:+.2f}  ({lat * 1000:.0f} ms)")
                 await asyncio.sleep(max(0.0, 1.0 / a.rate - (time.monotonic() - t0)))
@@ -215,6 +223,7 @@ if __name__ == "__main__":
     assert approach_cmd([], 0.25) == (ZERO, 0.0)
     assert approach_cmd([(0.0, 0.4, 0.2, 0.6)], 0.25)[0][2] > 0      # person on the left -> turn left
     assert approach_cmd([(0.45, 0.4, 0.55, 0.6)], 0.25)[0][0] == 0.2  # centred and far -> walk
+    assert approach_cmd([(0.3, 0.4, 0.7, 0.8)], 0.25)[0][0] == 0.1    # nearly there -> slower
     assert approach_cmd([(0.0, 0.0, 1.0, 0.5)], 0.25)[0] == ZERO      # close -> stop
     assert len(twist_cdr(0.1, 0, 0.2)) == 52 and struct.unpack("<6d", twist_cdr(0.1, 0, 0.2)[4:])[5] == 0.2
     try:
