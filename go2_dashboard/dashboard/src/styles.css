@@ -1,0 +1,336 @@
+/* Tokens. Colour carries meaning only: red = STOP/danger, amber = warning/manual, green = AI running/link ok,
+   cyan = robot, yellow = people and path. Themes only swap the neutrals. */
+:root, [data-theme=dark] {
+  --bg: #0b0d11; --surface: #161a21; --surface2: #222833; --line: #2f3542;
+  --text: #e6e8ec; --dim: #a3acba; --stroke: 1px; --chip: rgba(11, 13, 17, .84);
+}
+[data-theme=sunlight] {
+  --bg: #fff; --surface: #f1f2f4; --surface2: #fff; --line: #111318;
+  --text: #000; --dim: #353b46; --stroke: 2px; --chip: rgba(255, 255, 255, .94);
+}
+:root {
+  --stop: #d92d20; --ok: #3ecf8e; --warn: #f5a524; --robot: #4cc9f0; --person: #ffd23f;
+  --tap: 56px; /* gloves */
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body, #root { margin: 0; height: 100%; }
+#root { height: 100dvh; display: flex; flex-direction: column; }
+body {
+  background: var(--bg); color: var(--text); overflow: hidden; overscroll-behavior: none;
+  font: 16px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+button:disabled { opacity: .4; cursor: default; }
+:focus-visible { outline: 3px solid var(--robot); outline-offset: 2px; }
+
+.app { /* --zoom = Settings › Size. Filled by flex, not by dvh: Safari and Chrome disagree on viewport units under zoom */
+  zoom: var(--zoom, 1); flex: 1; min-height: 0; display: flex; flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* status bar */
+.status { display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 8px 12px 8px 16px; flex: none;
+  background: var(--surface); border-bottom: var(--stroke) solid var(--line); }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); flex: none; }
+.dot.bad { background: var(--stop); }
+.mode { font-weight: 800; font-size: 13px; letter-spacing: .06em; padding: 5px 9px; border-radius: 7px; white-space: nowrap; }
+.mode.auto { background: var(--ok); color: #04120b; }
+.mode.paused, .mode.manual { background: var(--warn); color: #1a1100; }
+.mode.stopped, .mode.nolink { background: var(--stop); color: #fff; }
+.mode.noai { background: var(--surface2); color: var(--text); border: var(--stroke) solid var(--warn); }
+.title { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.title b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.title small { font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.battery { font-weight: 700; white-space: nowrap; }
+@media (max-width: 599px) { /* phones: room for the title; the theme switch is in Settings */
+  .status .theme { display: none; }
+  .status { gap: 8px; min-height: 56px; padding: 4px 8px 4px 14px; }
+}
+.iconbtn { width: 48px; height: 48px; border-radius: 12px; border: var(--stroke) solid var(--line); background: var(--surface2);
+  display: grid; place-items: center; flex: none; }
+
+/* camera + map */
+.camera { position: relative; background: #000; overflow: hidden; min-height: 0; }
+.camera img { width: 100%; height: 100%; object-fit: contain; display: block; } /* never crop: people at the edges */
+.camera.frozen img { filter: grayscale(1) brightness(.55); }
+.chip { position: absolute; background: var(--chip); color: var(--text); font-size: 12px; font-weight: 600;
+  padding: 5px 9px; border-radius: 8px; }
+.map { position: relative; min-height: 0; background: var(--bg); }
+.map canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+/* people */
+.badge { width: 36px; height: 36px; border-radius: 50%; background: var(--person); color: #141000; font-weight: 800;
+  display: grid; place-items: center; flex: none; }
+.peek { position: absolute; top: 8px; left: 8px; z-index: 2; max-width: calc(100% - 16px); min-height: 48px; text-align: left;
+  border: var(--stroke) solid var(--line); border-radius: 14px; background: var(--chip); padding: 6px 10px 6px 6px;
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.peek.none { padding-left: 14px; }
+.peek .row { display: flex; align-items: center; gap: 10px; }
+.peek .badge { width: 34px; height: 34px; }
+.peek small, .person small { color: var(--dim); font-size: 13px; }
+.people { display: flex; flex-direction: column; gap: 8px; padding: 12px; overflow: auto; min-height: 0;
+  background: var(--surface); border: var(--stroke) solid var(--line); border-radius: 14px; }
+.people > small { color: var(--dim); font-size: 14px; }
+.people h2 { margin: 0; font-size: 12px; font-weight: 600; color: var(--dim); letter-spacing: .07em; text-transform: uppercase; }
+.person { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 10px; border-radius: 12px;
+  border: var(--stroke) solid var(--line); }
+.person.priority { border: 2px solid var(--person); }
+.person > span:nth-child(2) { flex: 1; display: flex; flex-direction: column; }
+
+/* controls */
+.controls { display: flex; gap: 10px; padding: 10px 14px 14px; background: var(--surface); flex: none; }
+.btn { min-height: var(--tap); border-radius: 16px; border: var(--stroke) solid var(--line); background: var(--surface2);
+  font-weight: 600; font-size: 14px; padding: 0 14px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.btn.warn { background: var(--warn); color: #1a1100; border: none; }
+.btn.go { background: var(--ok); color: #04120b; border: none; }
+.btn.person { background: var(--person); color: #141000; border: none; }
+.offnote { display: block; padding: 10px 4px; color: var(--dim); }
+.btn.ink { background: #1a1100; color: #fff; border: none; }
+
+/* alerts: one banner (alertOf) + the person-found toast, stacked in .overlay */
+.overlay { position: absolute; display: flex; flex-direction: column; gap: 8px; z-index: 2; pointer-events: none; }
+.overlay > * { pointer-events: auto; }
+.alert { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; border-radius: 14px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .35); }
+.alert > span:not(.badge) { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.alert small { font-size: 13px; }
+.alert .btn { min-height: 48px; border-radius: 10px; }
+.alert.warn { background: var(--warn); color: #1a1100; }
+.alert.bad { background: var(--stop); color: #fff; }
+.alert.card { background: var(--surface); color: var(--text); border: 2px solid var(--stop); }
+.alert.found { background: var(--surface); color: var(--text); border: 2px solid var(--person); flex-wrap: wrap; }
+.alert.found > span:not(.badge) { flex: 1 1 calc(100% - 60px); } /* buttons on their own row, side by side */
+.alert.found .btn { flex: 1; }
+.alert.calm { align-self: flex-start; background: #2a1f05; color: #f5c66a; border: 1.5px solid var(--warn);
+  padding: 8px 12px; font-weight: 600; font-size: 14px; }
+.upright .overlay { left: 12px; right: 12px; bottom: 12px; }
+.cockpit .overlay { top: 62px; left: 50%; transform: translateX(-50%); width: min(440px, 52vw); } /* clear of the people chips */
+.split .overlay { top: 12px; right: 12px; width: min(480px, 70%); }
+
+/* phone upright: people list pulled up over the map */
+.sheet { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; gap: 8px; padding: 64px 10px 12px;
+  background: var(--bg); overflow: auto; }
+.sheet .people { flex: none; }
+.stop { min-height: 72px; border: none; border-radius: 16px; background: var(--stop); color: #fff;
+  font-weight: 800; font-size: 26px; letter-spacing: .12em; padding: 0 0 0 .12em; /* letter-spacing trails: re-centre */
+  display: flex; align-items: center; justify-content: center; } /* iOS left the label at the top of a stretched button */
+
+/* phone upright: camera 16:9 on top, map below (or one big + a small window) */
+.upright { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.upright > .camera { aspect-ratio: 16 / 9; flex: 0 1 auto; } /* full width, no black bars; gives way only on very short screens */
+.upright > .map { flex: 1 0 190px; } /* below this the camera gets thin side bars instead */
+.upright.focus > .camera { flex: 1; aspect-ratio: auto; }
+.upright.listing:not(.focus) > .camera { display: none; } /* the open people list gets the whole screen */
+.sheet .people h2 { display: none; } /* the card above it says it */
+.upright .controls { padding-bottom: 18px; }
+.upright .controls > * { flex: 1; flex-direction: column; gap: 4px; font-size: 13px; min-height: 72px; }
+.upright .controls .stop { flex: 1.5; font-size: 26px; }
+.left-hand .controls { flex-direction: row-reverse; } /* main thumb buttons on the left */
+
+/* small window (PiP) and swap button */
+.pip { position: absolute; z-index: 2; width: min(42%, 220px); aspect-ratio: 16 / 10; border-radius: 12px; overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, .85); box-shadow: 0 8px 24px rgba(0, 0, 0, .5); touch-action: none; cursor: grab; }
+.pip > * { position: absolute; inset: 0; pointer-events: none; }
+.pip.tl { top: 10px; left: 10px; } .pip.tr { top: 10px; right: 10px; }
+.pip.bl { bottom: 10px; left: 10px; } .pip.br { bottom: 10px; right: 10px; }
+.pip .chip { display: none; }
+.swap { position: absolute; right: 10px; bottom: 10px; z-index: 2; background: var(--chip); }
+.upright .camera .swap { top: 8px; bottom: auto; right: 8px; width: 40px; height: 40px; } /* the distances use the bottom */
+
+/* driving by hand */
+.stick { position: absolute; z-index: 3; width: 150px; height: 150px; border-radius: 50%; touch-action: none;
+  background: rgba(20, 24, 31, .55); border: 2px solid rgba(255, 255, 255, .6); }
+.stick .knob { position: absolute; width: 44%; aspect-ratio: 1; border-radius: 50%; transform: translate(-50%, -50%);
+  background: #6b7385; border: 2px solid #c9cfd9; pointer-events: none; }
+.stick.active .knob { background: var(--ok); border-color: #fff; }
+.stick .label { position: absolute; left: 0; right: 0; top: -22px; text-align: center; font-size: 12px; font-weight: 700;
+  color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; pointer-events: none; }
+.stick.turn { width: 160px; height: 76px; border-radius: 999px; }
+.stick.turn .knob { width: auto; height: 84%; }
+/* phone upright, driving: [other buttons] [STOP] [stick] in the bottom bar (mirrored for the left hand) */
+.upright .controls.driving { align-items: stretch; }
+.upright .controls.driving > .side { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.upright .controls.driving > .side > .btn { flex: 1; min-height: 52px; font-size: 13px; padding: 0 8px; }
+.upright .controls.driving > .stop { flex: 1.15; }
+.upright .controls.driving > .stick { position: relative; flex: none; width: min(116px, 31vw); height: min(116px, 31vw); }
+.controls .stick .label { display: none; }
+.split .stick.move, .split .stick.one { left: 20px; bottom: 24px; width: 160px; height: 160px; }
+.split .stick.turn { right: 20px; bottom: 44px; }
+.near { position: absolute; z-index: 2; display: flex; gap: 6px; pointer-events: none; }
+.near span { white-space: nowrap; background: var(--chip); color: var(--text); padding: 5px 9px; border-radius: 8px; font-size: 13px; font-weight: 700; }
+.near .warn { color: #b26a00; } [data-theme=dark] .near .warn { color: #f5c66a; }
+.near .bad { color: #fff !important; background: var(--stop); }
+.upright .near { top: 40px; left: 12px; }
+.upright .camera .near { top: auto; bottom: 8px; left: 50%; transform: translateX(-50%); } /* on the driving view */
+.split .near { bottom: 14px; left: 50%; transform: translateX(-50%); }
+.cockpit .near { bottom: 12px; left: 50%; transform: translateX(-50%); }
+
+/* orders, log, explore */
+.orders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; flex: none; }
+.logrow { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+.logrow small { color: var(--dim); white-space: nowrap; }
+.alert.pick { background: var(--surface); color: var(--text); border: 2px solid var(--robot); }
+.map.picking canvas { cursor: crosshair; }
+.upright .alert.pick, .split .alert.pick, .tablet .alert.pick { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 3; }
+
+/* menus: robot actions, customize */
+.menu-back { position: fixed; inset: 0; z-index: 10; background: rgba(0, 0, 0, .55); display: flex; align-items: flex-end; justify-content: center; }
+.menu { width: min(520px, 100%); max-height: 100%; overflow: auto; background: var(--surface); color: var(--text);
+  border-radius: 20px 20px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; }
+.menu h2 { margin: 0; font-size: 19px; }
+.menu .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (orientation: landscape) { .menu .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.maplive { color: var(--dim); font-size: 13px; margin-top: -4px; overflow-wrap: anywhere; }
+.speed { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.speed input { flex: 1; min-width: 0; height: 32px; accent-color: var(--robot); }
+.btn.danger { position: relative; overflow: hidden; border-color: var(--stop); color: #ff7a6e; }
+[data-theme=sunlight] .btn.danger { color: #b42318; }
+.btn.danger i { position: absolute; inset: 0; background: var(--stop); opacity: .5; transform: scaleX(0); transform-origin: left; pointer-events: none; }
+.btn.danger.holding i { transform: scaleX(1); transition: transform 1s linear; }
+.settings { max-height: 92%; }
+.sethead { display: flex; align-items: center; gap: 12px; }
+.sethead > span { flex: 1; display: flex; flex-direction: column; }
+.sethead small, .locked { color: var(--dim); font-size: 13px; }
+.setsec { display: flex; flex-direction: column; gap: 8px; border-top: var(--stroke) solid var(--line); padding-top: 10px; }
+.setsec h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--dim); letter-spacing: .07em; text-transform: uppercase; }
+.setrow { display: flex; align-items: center; gap: 10px; min-height: 50px; }
+.setrow > span { flex: 1; font-weight: 600; }
+.seg { display: flex; gap: 3px; padding: 3px; border-radius: 12px; background: var(--bg); border: var(--stroke) solid var(--line); }
+.seg button { min-height: 44px; padding: 0 12px; border: none; border-radius: 9px; background: transparent; color: var(--dim); font-weight: 600; }
+.seg button.on { background: var(--text); color: var(--bg); }
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tile { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 14px; background: var(--bg);
+  border: 2px solid var(--line); font-weight: 600; font-size: 14px; }
+.tile.on { border-color: var(--text); }
+.mini { height: 56px; border-radius: 8px; overflow: hidden; position: relative; background: #262c36; display: block; }
+.mini i { display: block; background: #5a6375; }
+.mini-stack, .mini-split { position: absolute; inset: 0; display: flex; gap: 3px; }
+.mini-stack { flex-direction: column; } .mini-stack i:first-child { height: 40%; } .mini-stack i:last-child { flex: 1; background: #3a4150; }
+.mini-split i:first-child { flex: 1.6; } .mini-split i:last-child { flex: 1; background: #3a4150; }
+.mini-pip i { position: absolute; right: 4px; top: 4px; width: 40%; height: 40%; border-radius: 3px; border: 1px solid #c9cfd9; }
+.mini-pip.map { position: absolute; inset: 0; background: #3a4150; } .mini-pip.cam { position: absolute; inset: 0; background: #5a6375; }
+.mini-pip.cam i { background: #3a4150; }
+.checkgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.checkgrid label { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 12px; border-radius: 12px;
+  background: var(--surface2); border: var(--stroke) solid var(--line); font-weight: 600; font-size: 14px; }
+.checkgrid input { width: 20px; height: 20px; accent-color: var(--ok); }
+.checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: var(--stroke) solid var(--line); border-radius: 12px; }
+.checks li { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 12px; border-bottom: var(--stroke) solid var(--line); }
+.checks li:last-child { border-bottom: none; }
+.checks li > span { color: var(--ok); font-weight: 800; width: 16px; }
+.checks li.warn > span { color: var(--warn); }
+.checks li b { flex: 1; font-weight: 600; }
+.checks li small { color: var(--dim); font-size: 13px; text-align: right; }
+.field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--dim); }
+.field input { min-height: 52px; border-radius: 12px; border: var(--stroke) solid var(--line); background: var(--bg); color: var(--text);
+  padding: 0 14px; font: inherit; font-size: 16px; user-select: text; -webkit-user-select: text; }
+p.bad { margin: 0; color: #fff; background: var(--stop); padding: 8px 12px; border-radius: 10px; font-weight: 600; }
+
+/* phone sideways: camera cockpit with HUD */
+.cockpit { position: relative; flex: 1; min-height: 0; background: #000; overflow: hidden; }
+.cockpit .camera { position: absolute; inset: 0; }
+.hud { position: absolute; display: flex; align-items: center; gap: 8px; background: var(--chip); border-radius: 12px; padding: 6px 10px; }
+.hud.top { top: 10px; left: 50%; transform: translateX(-50%); white-space: nowrap; }
+.hud.right { top: 10px; right: 10px; padding: 4px 4px 4px 10px; }
+.hud.right .iconbtn { width: 44px; height: 44px; }
+.chips { position: absolute; right: 10px; top: 70px; display: flex; flex-direction: column; gap: 6px;
+  max-height: calc(100% - 70px - 132px); overflow-y: auto; } /* stops above the STOP button; scroll for more */
+.pchip { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px 0 6px; border-radius: 12px;
+  background: var(--chip); border: var(--stroke) solid var(--line); font-weight: 700; font-size: 13px; }
+.pchip.priority { border: 2px solid var(--person); }
+.chips .more { align-self: flex-end; padding: 4px 10px; border-radius: 999px; background: var(--chip); font-size: 12px; font-weight: 700; }
+.pchip:disabled { opacity: .8; } /* still the people readout over the video when they can't take orders */
+.pchip .badge { width: 30px; height: 30px; }
+.minimap { position: absolute; left: 10px; bottom: 10px; width: min(26vw, 200px); aspect-ratio: 3 / 2; border-radius: 12px;
+  overflow: hidden; border: 2px solid rgba(255, 255, 255, .8); }
+.cockpit .left { position: absolute; left: 10px; bottom: calc(10px + min(26vw, 200px) * 2 / 3 + 12px); border-radius: 999px; }
+.cockpit .take { position: absolute; right: 132px; bottom: 24px; border-radius: 999px; background: var(--chip); }
+.cockpit .stop { position: absolute; right: 12px; bottom: 12px; width: 108px; height: 108px; border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, .9); font-size: 22px; letter-spacing: .1em; }
+.cockpit .stick.move, .cockpit .stick.one { left: calc(min(26vw, 200px) + 30px); bottom: 40px; width: 132px; height: 132px; }
+.cockpit .stick.turn { right: 140px; bottom: 100px; }
+/* left hand: STOP and the turn stick move to the left thumb, map and the left button to the right */
+.left-hand .cockpit .stop { right: auto; left: 12px; }
+.left-hand .cockpit .take { right: auto; left: 132px; }
+.left-hand .cockpit .minimap { left: auto; right: 10px; }
+.left-hand .cockpit .left { left: auto; right: 10px; }
+.left-hand .cockpit .stick.move, .left-hand .cockpit .stick.one { left: auto; right: calc(min(26vw, 200px) + 30px); }
+.left-hand .cockpit .stick.turn { right: auto; left: 140px; }
+.left-hand .cockpit .chips { right: auto; left: 10px; }
+.left-hand .cockpit .hud.right { right: auto; left: 10px; }
+
+/* tablet + laptop: camera-first split, map docked right; the 6 px column is the drag handle */
+.split { flex: 1; min-height: 0; display: grid; gap: 6px; padding: 12px 16px; grid-template-rows: minmax(0, 1fr); }
+.split > .camera, .split > .map { border-radius: 14px; overflow: hidden; }
+.split aside { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; }
+.split aside > .map { flex: 1.4; min-height: 180px; border-radius: 14px; overflow: hidden; border: var(--stroke) solid var(--line); }
+.split aside > .camera { flex: none; aspect-ratio: 16 / 9; border-radius: 14px; }
+.split aside > .people { flex: 1 1 auto; min-height: 120px; }
+.divider { cursor: col-resize; border-radius: 3px; background: var(--line); align-self: center; height: 64px; touch-action: none; }
+.split .pip { width: min(32%, 280px); }
+.split + .controls { border-top: var(--stroke) solid var(--line); padding: 12px 16px 16px; }
+.split + .controls .stop { margin-left: auto; min-width: 240px; order: 9; } /* STOP last, under the right hand */
+
+@media (max-height: 620px) { /* short phones: a smaller bottom bar leaves the map some room (last: overrides the sizes above) */
+  .upright .controls { padding: 8px 10px 10px; }
+  .upright .controls.driving > .stick { width: 100px; height: 100px; }
+  .upright .controls > * { min-height: 64px; }
+}
+
+/* tablet (iPad, either way up, see pickLayout): camera, map, people, robot always on screen in a 2x2 grid;
+   the drive bar below puts the sticks at the thumbs. Sideways: 2x2. Upright: camera full width, the three others below. */
+.tablet { flex: 1; min-height: 0; display: grid; gap: 12px; padding: 12px 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas: "cam map" "people robot"; }
+@media (max-aspect-ratio: 4/5) { /* camera at most 36% of the height, so the people list keeps a few rows */
+  .tablet { grid-template-rows: fit-content(36%) minmax(0, 1fr) auto; grid-template-areas: "cam cam" "map people" "map robot"; }
+}
+.tablet > .camera { grid-area: cam; border-radius: 14px; height: 100%; max-width: 100%; aspect-ratio: 16 / 9; justify-self: center; }
+.tablet > .map { grid-area: map; border-radius: 14px; overflow: hidden; border: var(--stroke) solid var(--line); }
+.tablet > .ptile { grid-area: people; display: flex; flex-direction: column; gap: 8px; min-height: 0;
+  contain: size; } /* a long list scrolls instead of growing its row; the Robot tile sets the row height */
+.tablet > .ptile > .people { flex: 1 1 auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  align-content: start; } /* two columns when the tile is wide enough */
+.tablet > .ptile > .people > :is(h2, small) { grid-column: 1 / -1; }
+.tablet > .ptile > .orders { flex: none; }
+.tablet > .ptile > .offnote { display: none; } /* the header already says NO AI; the orders just aren't there */
+.tablet > .robot { grid-area: robot; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 20px;
+  grid-template-areas: "h s" "g g"; align-content: start; } /* speed slider in the title row */
+.robot > h2 { grid-area: h; align-self: center; }
+.robot > .speed { grid-area: s; font-size: 13px; }
+.robot > .grid { grid-area: g; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.robot .btn { min-height: 44px; font-size: 14px; padding: 0 8px; }
+.tablet .overlay { top: 12px; right: 12px; width: min(440px, calc(100% - 24px)); }
+.tablet .near { bottom: 12px; left: 50%; transform: translateX(-50%); }
+.maptools { position: absolute; top: 8px; left: 8px; right: 8px; z-index: 2; display: flex; align-items: center; gap: 6px; }
+.maptools .maplive { flex: 1; min-width: 0; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: var(--chip); padding: 4px 8px; border-radius: 8px; align-self: center; }
+.maptools .btn { flex: none; min-height: 44px; font-size: 13px; padding: 0 12px; border-radius: 12px; background: var(--chip); }
+.tbar { align-items: stretch; justify-content: center; gap: 16px; padding: 10px 16px 14px; border-top: var(--stroke) solid var(--line); }
+.tbar > * { min-height: 148px; } /* same height whoever drives, so the grid above doesn't jump on Take over */
+.left-hand .tbar { flex-direction: row-reverse; }
+.tbar .mid { flex: 0 1 auto; min-width: 0; display: flex; align-items: stretch; gap: 12px; }
+.tbar .mid .btn { flex: 0 1 auto; max-width: 150px; padding: 0 16px; font-size: 16px; } /* "Hand back to AI" wraps on an iPad mini */
+.tbar .stop { flex: 0 1 360px; width: 360px; min-width: 140px; font-size: 32px; }
+.tbar > .btn { flex: 1 1 0; font-size: 20px; } /* AI driving: Pause AI / Take over at the thumbs */
+/* stick pads: touch anywhere, the stick centres under the thumb; at rest it waits by the outer edge, where the hands hold */
+.tbar .stick.float { position: relative; z-index: auto; flex: 1 1 0; width: auto; height: auto; border-radius: 18px;
+  background: var(--surface); border: var(--stroke) dashed var(--line); }
+.tbar .stick.float.move, .tbar .stick.float.one { min-width: 152px; }
+.tbar .stick.float.turn { min-width: 226px; }
+.stick .ring { position: absolute; top: 50%; transform: translate(-50%, -50%); border-radius: 50%; pointer-events: none;
+  background: rgba(20, 24, 31, .55); border: 2px solid rgba(255, 255, 255, .6); }
+.stick.move .ring, .stick.one .ring { width: 128px; height: 128px; left: 74px; }
+.stick.turn .ring { width: 210px; height: 84px; border-radius: 999px; left: calc(100% - 115px); }
+.stick.one .ring { left: calc(100% - 74px); }
+.left-hand .stick.move .ring { left: calc(100% - 74px); }
+.left-hand .stick.turn .ring { left: 115px; }
+.left-hand .stick.one .ring { left: 74px; }
+.stick.float .label { display: block; top: 8px; left: 12px; right: 12px; text-align: left; color: var(--dim); text-shadow: none;
+  font-size: 11px; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stick.move.float .label, .left-hand .stick.turn.float .label, .left-hand .stick.one.float .label { text-align: right; } /* inner side, clear of the resting stick */
+.left-hand .stick.move.float .label { text-align: left; }
+.tbar .hint { display: none; }
+@media (orientation: landscape) { .tbar .hint { display: inline; } } /* upright the pads are only as wide as the sticks */

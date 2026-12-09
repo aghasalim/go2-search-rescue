@@ -1,0 +1,85 @@
+# Go2 rescue dashboard: rebuild and run on a Mac
+
+The rescuer's dashboard for the Go2: camera, LiDAR map with the people found, alerts, AI orders and driving by hand,
+for phones (upright and sideways), tablets and laptops. Plan, mockups and what was tested: `docs/DASHBOARD.md`.
+
+| Folder | What |
+|---|---|
+| `dashboard/` | the app (React 19 + Vite 8 + TypeScript). `src/App.tsx` layouts, `src/panels.tsx` pieces, `src/data.ts` talks to the servers, `src/drive.ts` sticks/keys, `src/settings.ts` customizing, `src/logic.ts` pure logic (+ `logic.check.ts`) |
+| `controller/server.py` | robot-side server (Python standard library only): API, STOP latch, watchdog, serves the built app at `/dash/`. **Its `Robot` class is a stub**: wiring notes in `controller/README.md` |
+| `perception/lidar_map.py` | map laptop: LiDAR map + path to people from the robot's Foxglove bridge; `--demo` = two fake rooms, no robot |
+
+## 1. Once: tools
+
+```bash
+xcode-select --install          # gives python3 and git, skip if you have them
+brew install node               # or the Node 24 LTS installer from nodejs.org (built and tested with Node 24.19)
+node -v                         # 22.18 or newer: `npm run check` runs a .ts file directly
+```
+
+## 2. Rebuild
+
+```bash
+cd go2_dashboard/dashboard
+npm ci                          # exact versions from package-lock.json (it has the Apple Silicon and Intel builds)
+npm run check                   # typecheck + logic self-test, prints "logic check ok"
+npm run build                   # -> dashboard/dist, what controller/server.py serves at /dash/
+cd ..
+python3 controller/server.py --selftest          # robot server safety test, prints "selftest ok"
+python3 -m venv .venv && .venv/bin/pip install numpy
+.venv/bin/python perception/lidar_map.py --selftest
+```
+
+## 3. Try it without the robot
+
+```bash
+bash dashboard/run_demo_mac.sh  # stub robot :8080 + demo map :8081 + dashboard :5173; Ctrl+C stops all three
+```
+Open http://localhost:5173. The stub "gets stuck" for the last 15 s of every minute and a third person turns up after
+30 s, so every alert can be seen. "Take over" shows the sticks (keys on a laptop: W A S D, Q E turn, Space = STOP).
+On a phone on the same Wi-Fi: `http://<mac-ip>:5173` (System Settings › Wi-Fi › Details shows the IP).
+
+## 4. With the robot (Howest lab Go2, all in Docker on the Mac)
+
+Same setup as `go2_laptop_test` (it must sit next to this folder, with `go2-students/cyclonedds-mac.xml`): Mac on the
+robot's Wi-Fi, Docker running, nothing installed on the robot.
+```bash
+bash run_on_laptop.sh           # YOLO detector + controller + LiDAR map, 3 containers; Ctrl+C stops all three
+DOMAIN=99 bash run_on_laptop.sh # dry run: another ROS domain, nothing reaches the dog
+```
+It builds `dashboard/dist` the first time, then runs `go2_laptop_test/run_all_on_laptop.sh`. Its controller (`RosRobot`,
+the one that drives the lab dog) serves this dashboard at `/dash/`; the map comes from its `lidar_map.py` on port 8081.
+Open the `NEW DASHBOARD:` URL it prints (`http://MAC:8080/dash/?t=TOKEN&map=http://MAC:8081`) on the laptop or a phone.
+**No SmolVLA yet**: the header says NO AI ("AI driver not reachable, you can still drive by hand"); the AI buttons do nothing.
+`controller/server.py` and `perception/lidar_map.py` in this folder stay the stubs for the demo in section 3.
+
+**Making a LiDAR map** (from the phone, while the three containers run): put the dog at the entrance, open
+**Stand · Sit · More › Map › New map from here** (start point = where the dog stands; the map so far is saved first), drive it
+slowly through the rooms and turn it on the spot now and then, then **Save map**. Maps land in `go2_laptop_test/lidar_maps/`
+(`map_*.npz`, and `.ply` for CloudCompare / MeshLab / Blender); Ctrl+C in the terminal saves one too. **Clear people** drops
+the detector's people (e.g. students walking past), not the ones placed by hand. Look at a saved map without the robot:
+`bash go2_laptop_test/perception/run_map_on_laptop.sh --load lidar_maps/map_....npz`.
+The map is the robot's own LiDAR cloud (`/go2_01/points`, odom frame) merged into 5 cm voxels; 15-60 cm above the floor =
+obstacle. Odometry drift is not corrected (no loop closure), so keep a session to a few rooms.
+
+
+## Notes
+
+- Without `--token` anyone on the Wi-Fi can drive the dog.
+- STOP also pauses the AI; after STOP the robot only moves on its own again after "Resume AI".
+- iPhone: no vibration on alerts (Safari has none); the alert beep works after the first tap on the page.
+- Not tested yet on real phones, with gloves, or with the real Go2: see the end of `docs/DASHBOARD.md`.
+- Phone sizes checked in a browser (2026-12-09, emulated, stub robot + a real saved map): 375x812, 360x640, 812x375,
+  768x1024, 1280x800. Without SmolVLA: no AI button (STOP keeps its place), AI orders hidden, map in the More menu.
+- Phone upright (checked again 2026-12-09 at real browser sizes, i.e. minus the browser bars: 430x732, 393x660, 360x560):
+  camera full width (no black bars), people card floating on the map (tap: the list takes the whole screen), drive stick in
+  the bottom bar next to STOP, obstacle distances on the camera, map in calm greys with a 1 m grid. Sideways: at most 3
+  people chips. iPhone: STOP's label used to sit at the top of the button (fixed with flex centring, not re-checked on iOS).
+- iPad (checked 2026-12-09 in Safari on the iOS 26.2 Simulator: iPad Air 11" and iPad mini, both ways up): own layout with
+  camera, map, people and Robot (postures, motors off, speed) always on screen as a 2x2 grid (upright: camera on top),
+  map buttons on the map. Bottom bar: each side is a stick pad (touch anywhere in it, the stick centres under the thumb and
+  starts at zero, so a touch never moves the dog), STOP in the middle; while the AI drives the sides hold Pause AI / Take over. Size 125 %: the grid stays upright;
+  sideways there is no room, so it switches to the full-screen camera layout. Half-screen Split View gets the phone layout.
+  Sticks tested with simulated touch, also at the pad edges and at Size 125 % (stub robot got forward only / turn only,
+  stop on release; Safari measures zoomed pages differently from Chrome, see `pointerRect` in settings.ts).
+  Not tested on a real iPad.

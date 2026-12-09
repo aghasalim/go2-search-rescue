@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Go2 LiDAR map</title>
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --line:#2a2f3a; --text:#e6e8ec; --dim:#9aa3b2; --accent:#ffd23f; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 14px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0 12px 0 0; }
+  button { background:#262b36; color:var(--text); border:1px solid #3a4150; border-radius:6px; padding:6px 12px; font:inherit; cursor:pointer; }
+  button:hover { background:#303747; }
+  button.on { border-color:var(--accent); color:var(--accent); }
+  #status { color:var(--dim); font-size:12px; padding:6px 14px; border-bottom:1px solid var(--line); white-space:pre-wrap; }
+  main { display:grid; grid-template-columns:1fr 1fr; gap:10px; padding:10px; }
+  @media (max-width:900px) { main { grid-template-columns:1fr; } }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px; min-width:0; }
+  section h2 { font-size:13px; font-weight:600; margin:0 0 6px; color:var(--dim); display:flex; gap:8px; align-items:center; }
+  canvas { width:100%; height:62vh; display:block; background:#0b0d11; border-radius:6px; touch-action:none; }
+  table { width:100%; border-collapse:collapse; margin-top:8px; font-size:13px; }
+  td, th { text-align:left; padding:3px 6px; border-bottom:1px solid var(--line); }
+  th { color:var(--dim); font-weight:500; }
+  .legend { display:flex; flex-wrap:wrap; gap:12px; color:var(--dim); font-size:12px; margin-top:6px; }
+  .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:4px; vertical-align:-1px; }
+  label { color:var(--dim); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Go2 LiDAR map + path to people</h1>
+  <button id="bStart" title="Start point = where the robot is now">Start = robot now</button>
+  <button id="bTap" title="What a tap/click on the 2D map does (shift+click always moves the start)">Tap adds: person</button>
+  <button id="bClear" title="Forget detected people (hand-placed ones stay)">Clear detections</button>
+  <button id="bSave">Save map</button>
+  <span id="saved" style="color:var(--dim);font-size:12px"></span>
+</header>
+<div id="status">waiting for the laptop script...</div>
+<main>
+  <section>
+    <h2>2D map (top view) and shortest tour</h2>
+    <canvas id="map"></canvas>
+    <div class="legend">
+      <span><i class="sw" style="background:#e8e8e8"></i>obstacle</span>
+      <span><i class="sw" style="background:#7d5c28"></i>too close for the dog</span>
+      <span><i class="sw" style="background:#484234"></i>tight (avoided)</span>
+      <span><i class="sw" style="background:#3a3f47"></i>free (mapped)</span>
+      <span><i class="sw" style="background:#15171c;border:1px solid #444"></i>not mapped</span>
+      <span><i class="sw" style="background:var(--accent)"></i>path</span>
+      <span><i class="sw" style="background:#3ddc84"></i>start</span>
+      <span><i class="sw" style="background:#4cc9f0"></i>robot</span>
+    </div>
+    <div id="plan"></div>
+  </section>
+  <section>
+    <h2>3D LiDAR points <label><input type="checkbox" id="cut" checked> hide above 1.8 m (ceiling)</label>
+      <button id="zin">+</button><button id="zout">&minus;</button></h2>
+    <canvas id="view3d"></canvas>
+    <div class="legend"><span>colour = height above floor: blue 0 m, green 0.6 m, yellow 1.2 m, red 1.8 m+ . Drag to turn.</span></div>
+  </section>
+</main>
+<script>
+const COL = { lying:'#ff4d4d', sitting:'#ffa53d', standing:'#7bd96b', person:'#c77dff' };
+const $ = id => document.getElementById(id);
+let st = null, cloud = null, cloudVer = -1, cloudAt = 0, gridImg = null, gridKey = null, tapMode = 'person';
+let mapT = null;                     // world <-> 2D canvas transform
+const cam = { az: 0.0, el: 0.95, zoom: 1.0 };
+
+async function post(body) {
+  const r = await fetch('/cmd', { method: 'POST', body: JSON.stringify(body) });
+  return r.json();
+}
+$('bStart').onclick = () => post({ op: 'start_here' });
+$('bClear').onclick = () => post({ op: 'clear' });
+$('bSave').onclick = async () => { const r = await post({ op: 'save' }); $('saved').textContent = 'saved ' + r.saved + '.npz/.ply'; };
+$('bTap').onclick = () => { tapMode = tapMode === 'person' ? 'start' : 'person'; $('bTap').textContent = 'Tap adds: ' + tapMode; $('bTap').classList.toggle('on', tapMode === 'start'); };
+$('cut').onchange = draw3d;
+$('zin').onclick = () => { cam.zoom *= 1.25; draw3d(); };
+$('zout').onclick = () => { cam.zoom /= 1.25; draw3d(); };
+
+function fit(c) {                    // canvas pixels follow its CSS size
+  const r = c.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(r.width * d) || c.height !== Math.round(r.height * d)) { c.width = Math.round(r.width * d); c.height = Math.round(r.height * d); }
+  return d;
+}
+
+async function poll() {
+  try {
+    st = await (await fetch('/state')).json();
+    showStatus();
+    drawMap();
+    if (st.view && st.version !== cloudVer && Date.now() - cloudAt > 3000) {
+      cloudAt = Date.now(); cloudVer = st.version;
+      cloud = new Float32Array(await (await fetch('/cloud')).arrayBuffer());
+    }
+    draw3d();
+  } catch (e) { $('status').textContent = 'lost the laptop script (is lidar_map.py still running?) ' + e; }
+  setTimeout(poll, 1000);
+}
+
+function showStatus() {
+  const v = st.view, r = st.robot;
+  const topics = Object.entries(st.topics || {}).map(([k, t]) => k + '=' + t).join('  ') || 'none yet';
+  $('status').textContent =
+    st.status + '  |  topics: ' + topics + '\n' +
+    'LiDAR clouds: ' + st.clouds + (st.cloud_age != null ? ' (last ' + st.cloud_age + ' s ago, frame ' + st.cloud_frame + ')' : '') +
+    '  |  detector messages: ' + st.dets +
+    (v ? '  |  map voxels: ' + v.points + ', floor z ' + v.floor + ' m, planned in ' + v.build_s + ' s' : '') +
+    (r ? '  |  robot x ' + r[0].toFixed(2) + ' y ' + r[1].toFixed(2) + ' yaw ' + (r[2] * 180 / Math.PI).toFixed(0) + '°' : '  |  no robot pose (odom) yet');
+}
+
+// ---------------------------------------------------------------- 2D map
+function drawMap() {
+  if (!st) return;
+  const c = $('map'), d = fit(c), ctx = c.getContext('2d');
+  ctx.fillStyle = '#0b0d11'; ctx.fillRect(0, 0, c.width, c.height);
+  const v = st.view;
+  if (!v) { ctx.fillStyle = '#9aa3b2'; ctx.font = 14 * d + 'px system-ui'; ctx.fillText('no LiDAR map yet', 20 * d, 30 * d); return; }
+  const g = v.grid;
+  if (gridKey !== g.data) {          // rebuild the grid picture only when it changed
+    gridKey = g.data;
+    const raw = atob(g.data), img = new ImageData(g.w, g.h);
+    const pal = [[21, 23, 28], [58, 63, 71], [72, 66, 52], [125, 92, 40], [232, 232, 232]];
+    for (let r = 0; r < g.h; r++) for (let q = 0; q < g.w; q++) {
+      const p = pal[raw.charCodeAt(r * g.w + q)], o = ((g.h - 1 - r) * g.w + q) * 4;   // row 0 = lowest y: flip
+      img.data[o] = p[0]; img.data[o + 1] = p[1]; img.data[o + 2] = p[2]; img.data[o + 3] = 255;
+    }
+    gridImg = document.createElement('canvas'); gridImg.width = g.w; gridImg.height = g.h;
+    gridImg.getContext('2d').putImageData(img, 0, 0);
+  }
+  const s = Math.min(c.width / g.w, c.height / g.h), offX = (c.width - g.w * s) / 2, offY = (c.height - g.h * s) / 2;
+  mapT = { s, offX, offY, g, d };
+  const X = x => offX + (x - g.ox) / g.res * s, Y = y => offY + (g.h - (y - g.oy) / g.res) * s;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(gridImg, offX, offY, g.w * s, g.h * s);
+
+  const p = v.plan;
+  if (p.path.length) {
+    ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 3 * d; ctx.lineJoin = 'round'; ctx.beginPath();
+    p.path.forEach(([x, y], i) => i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))); ctx.stroke();
+  }
+  dot(ctx, X(v.start[0]), Y(v.start[1]), 7 * d, '#3ddc84', 'S', d);
+  v.people.forEach(q => {
+    const conf = q.how === 'manual' || q.hits >= 3, k = p.order.indexOf(q.id);
+    ctx.globalAlpha = conf ? 1 : 0.45;
+    dot(ctx, X(q.x), Y(q.y), 8 * d, COL[q.posture] || COL.person, k >= 0 ? String(k + 1) : '', d);
+    ctx.fillStyle = '#e6e8ec'; ctx.font = 12 * d + 'px system-ui';
+    ctx.fillText('#' + q.id + ' ' + q.posture + (conf ? '' : ' (?)'), X(q.x) + 11 * d, Y(q.y) - 8 * d);
+    ctx.globalAlpha = 1;
+  });
+  if (st.robot) {                    // robot = arrow pointing along its heading
+    const [x, y, yaw] = st.robot, cx = X(x), cy = Y(y), L = 12 * d;
+    ctx.fillStyle = '#4cc9f0'; ctx.beginPath();
+    ctx.moveTo(cx + L * Math.cos(yaw), cy - L * Math.sin(yaw));
+    ctx.lineTo(cx + L * 0.6 * Math.cos(yaw + 2.4), cy - L * 0.6 * Math.sin(yaw + 2.4));
+    ctx.lineTo(cx + L * 0.6 * Math.cos(yaw - 2.4), cy - L * 0.6 * Math.sin(yaw - 2.4)); ctx.fill();
+  }
+  const m = 1 / g.res * s;           // 1 m scale bar
+  ctx.strokeStyle = '#e6e8ec'; ctx.lineWidth = 2 * d; ctx.beginPath();
+  ctx.moveTo(12 * d, c.height - 14 * d); ctx.lineTo(12 * d + m, c.height - 14 * d); ctx.stroke();
+  ctx.fillStyle = '#e6e8ec'; ctx.font = 11 * d + 'px system-ui'; ctx.fillText('1 m', 12 * d, c.height - 20 * d);
+  planTable(v);
+}
+
+function dot(ctx, x, y, r, col, label, d) {
+  ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+  if (label) { ctx.fillStyle = '#000'; ctx.font = 'bold ' + 11 * d + 'px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(label, x, y + 0.5); ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic'; }
+}
+
+function planTable(v) {
+  const p = v.plan, byId = Object.fromEntries(v.people.map(q => [q.id, q]));
+  let h = '<table><tr><th>visit</th><th>person</th><th>posture</th><th>found by</th><th>leg</th></tr>';
+  p.order.forEach((id, i) => { const q = byId[id];
+    h += `<tr><td>${i + 1}</td><td>#${id}</td><td style="color:${COL[q.posture] || COL.person}">${q.posture}</td>` +
+         `<td>${q.how}${q.how === 'manual' ? '' : ' (' + q.hits + ' frames)'}</td><td>${p.legs[i].toFixed(1)} m</td></tr>`; });
+  h += `</table><p>Total path: <b>${p.total.toFixed(1)} m</b>` +
+       (p.unreachable.length ? ` &nbsp; <span style="color:#ff6b6b">no path to #${p.unreachable.join(', #')}</span>` : '') +
+       (p.note ? ' &nbsp; ' + p.note : '') +
+       (v.people.some(q => q.how !== 'manual' && q.hits < 3) ? ' &nbsp; <span style="color:#9aa3b2">(?) = seen in fewer than 3 frames, not planned yet</span>' : '') +
+       '</p><p style="color:#9aa3b2;font-size:12px">Click the map to add a person by hand, click a person to remove it, shift+click (or "Tap adds: start") to move the start.</p>';
+  $('plan').innerHTML = h;
+}
+
+$('map').addEventListener('pointerdown', e => {
+  if (!mapT) return;
+  const r = e.target.getBoundingClientRect(), { s, offX, offY, g, d } = mapT;
+  const px = (e.clientX - r.left) * d, py = (e.clientY - r.top) * d;
+  const x = g.ox + (px - offX) / s * g.res, y = g.oy + (g.h - (py - offY) / s) * g.res;
+  post(e.shiftKey || tapMode === 'start' ? { op: 'set_start', x, y } : { op: 'toggle', x, y });
+});
+
+// ---------------------------------------------------------------- 3D points (own tiny renderer: works offline)
+function heat(t) {
+  const k = [[40, 90, 220], [40, 200, 120], [240, 210, 60], [230, 70, 50]];
+  t = Math.max(0, Math.min(0.999, t)) * 3; const i = Math.floor(t), f = t - i, a = k[i], b = k[i + 1];
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
+
+function draw3d() {
+  const c = $('view3d'), d = fit(c), ctx = c.getContext('2d'), W = c.width, H = c.height;
+  ctx.fillStyle = '#0b0d11'; ctx.fillRect(0, 0, W, H);
+  if (!cloud || !st || !st.view) return;
+  const g = st.view.grid, cx = g.ox + g.w * g.res / 2, cy = g.oy + g.h * g.res / 2;
+  const dist = Math.max(g.w, g.h) * g.res * 1.1 / cam.zoom, F = Math.min(W, H) * 1.0;
+  const ca = Math.cos(cam.az), sa = Math.sin(cam.az), ce = Math.cos(cam.el), se = Math.sin(cam.el);
+  const proj = (x, y, z) => {
+    const dx = x - cx, dy = y - cy, x1 = dx * ca + dy * sa, y1 = -dx * sa + dy * ca, depth = y1 * ce - z * se + dist;
+    return depth < 0.1 ? null : [W / 2 + F * x1 / depth, H / 2 - F * (y1 * se + z * ce) / depth, depth];
+  };
+  const img = ctx.getImageData(0, 0, W, H), px = img.data, zb = new Float32Array(W * H).fill(1e9);
+  const cut = $('cut').checked ? 1.8 : 1e9, sz = Math.max(1, Math.round(1.5 * d));
+  for (let i = 0; i < cloud.length; i += 3) {
+    const z = cloud[i + 2]; if (z > cut) continue;
+    const p = proj(cloud[i], cloud[i + 1], z); if (!p) continue;
+    const u = p[0] | 0, v = p[1] | 0; if (u < 0 || v < 0 || u >= W - sz || v >= H - sz) continue;
+    const col = heat(z / 1.8);
+    for (let a = 0; a < sz; a++) for (let b = 0; b < sz; b++) {
+      const o = (v + a) * W + u + b; if (p[2] >= zb[o]) continue; zb[o] = p[2];
+      px[o * 4] = col[0]; px[o * 4 + 1] = col[1]; px[o * 4 + 2] = col[2]; px[o * 4 + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const v = st.view;
+  if (v.plan.path.length) {
+    ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 3 * d; ctx.beginPath(); let first = true;
+    v.plan.path.forEach(([x, y]) => { const p = proj(x, y, 0.05); if (!p) return; first ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]); first = false; });
+    ctx.stroke();
+  }
+  const s0 = proj(v.start[0], v.start[1], 0.1); if (s0) dot(ctx, s0[0], s0[1], 7 * d, '#3ddc84', 'S', d);
+  v.people.forEach(q => { const p = proj(q.x, q.y, 0.3); if (!p) return; const k = v.plan.order.indexOf(q.id);
+    dot(ctx, p[0], p[1], 8 * d, COL[q.posture] || COL.person, k >= 0 ? String(k + 1) : '', d); });
+  if (st.robot) { const p = proj(st.robot[0], st.robot[1], 0.3); if (p) dot(ctx, p[0], p[1], 6 * d, '#4cc9f0', '', d); }
+}
+
+let drag = null;
+$('view3d').addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; e.target.setPointerCapture(e.pointerId); });
+$('view3d').addEventListener('pointermove', e => {
+  if (!drag) return;
+  cam.az += (e.clientX - drag[0]) * 0.01; cam.el = Math.max(0.05, Math.min(1.55, cam.el + (e.clientY - drag[1]) * 0.01));
+  drag = [e.clientX, e.clientY]; draw3d();
+});
+$('view3d').addEventListener('pointerup', () => drag = null);
+$('view3d').addEventListener('wheel', e => { e.preventDefault(); cam.zoom *= e.deltaY < 0 ? 1.1 : 1 / 1.1; draw3d(); }, { passive: false });
+window.addEventListener('resize', () => { drawMap(); draw3d(); });
+poll();
+</script>
+</body>
+</html>
