@@ -5,12 +5,14 @@ The person in front of the dog follows a timed script (announced through the lap
 every segment is one posture, so each saved frame is labelled by the folder it lands in.
   python scripts/record_posture.py                      # lying, sitting, standing, other: 60 s each
   python scripts/record_posture.py --seconds 30 --rounds 2
+  python scripts/record_posture.py --keys    # you switch the label: l lying, s sitting, t standing, o other, p pause, q quit (+ Enter)
 Frames go to posture_data/<time>/<posture>/<n>.jpg at full camera resolution.
 """
 import argparse
 import asyncio
 import os
 import subprocess
+import sys
 import time
 
 import websockets
@@ -32,6 +34,37 @@ def say(text):
     subprocess.Popen(["say", text])
 
 
+async def by_keys(bot, out, fps):
+    keys = {"l": "lying", "s": "sitting", "t": "standing", "o": "other"}
+    state = {"pose": None, "quit": False}
+    loop = asyncio.get_running_loop()
+
+    def on_line():
+        k = sys.stdin.readline().strip().lower()[:1]
+        if k == "q":
+            state["quit"] = True
+        elif k in keys or k == "p":
+            state["pose"] = keys.get(k)
+            print(f">> {state['pose'] or 'paused'}", flush=True)
+    loop.add_reader(sys.stdin, on_line)
+    print("Paused. Type l lying, s sitting, t standing, o other, p pause, q quit, then Enter.", flush=True)
+    counts, last_t = {}, 0.0
+    while not state["quit"]:
+        await asyncio.sleep(1 / fps)
+        pose = state["pose"]
+        if pose is None or bot.frame is None or bot.frame_t == last_t:
+            continue
+        last_t = bot.frame_t
+        os.makedirs(os.path.join(out, pose), exist_ok=True)
+        k = counts.get(pose, 0)
+        Image.fromarray(bot.frame).save(os.path.join(out, pose, f"k_{k:04d}.jpg"), quality=92)
+        counts[pose] = k + 1
+        if counts[pose] % 10 == 0:
+            print(f"   {pose}: {counts[pose]}", flush=True)
+    loop.remove_reader(sys.stdin)
+    print("saved", counts, os.path.abspath(out))
+
+
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--robot", default="10.32.1.59")
@@ -40,6 +73,7 @@ async def main():
     ap.add_argument("--rounds", type=int, default=1)
     ap.add_argument("--fps", type=float, default=2)
     ap.add_argument("--out", default="posture_data")
+    ap.add_argument("--keys", action="store_true", help="label by typing a key + Enter instead of the timed script")
     a = ap.parse_args()
     out = os.path.join(a.out, time.strftime("%m%d_%H%M%S"))
     async with websockets.connect(f"ws://{a.robot}:8765", subprotocols=["foxglove.sdk.v1"],
@@ -47,6 +81,10 @@ async def main():
         bot = vf.Robot(ws, a.ns)
         await bot.setup(drive=False)
         rx = asyncio.create_task(bot.receive())
+        if a.keys:
+            await by_keys(bot, out, a.fps)
+            rx.cancel()
+            return
         say("Recording starts in 10 seconds.")
         await asyncio.sleep(10)
         n = 0
