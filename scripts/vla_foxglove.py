@@ -142,6 +142,8 @@ async def main():
     ap.add_argument("--task", default=TASK)
     ap.add_argument("--approach", metavar="YOLO_PT", help="no VLA: walk to the nearest person (YOLO person boxes)")
     ap.add_argument("--stop-area", type=float, default=0.25, help="approach: stop when the box covers this much")
+    ap.add_argument("--search-w", type=float, default=0.3, help="approach: turn rate (rad/s) while nobody is seen")
+    ap.add_argument("--search-time", type=float, default=40.0, help="approach: give up searching after this (s)")
     a = ap.parse_args()
 
     t = time.monotonic()
@@ -158,6 +160,7 @@ async def main():
         await bot.setup(a.drive)
         rx = asyncio.create_task(bot.receive())
         prev, n, zeros, area = ZERO, 0, 0, 0.0
+        start, last_seen, arrived = time.monotonic(), -1e9, False
         try:
             while True:
                 t0 = time.monotonic()
@@ -170,6 +173,15 @@ async def main():
                 elif a.approach:
                     r = yolo(bot.frame[:, :, ::-1], classes=[0], conf=0.4, verbose=False, device=dev)[0]
                     act, area = approach_cmd([tuple(b) for b in r.boxes.xyxyn.tolist()], a.stop_area)
+                    if area:
+                        last_seen = t0
+                    if arrived:                       # stay stopped once there
+                        act = ZERO
+                    elif area >= a.stop_area:
+                        arrived = True
+                        print("FOUND YOU: stopped")
+                    elif not area and t0 - last_seen > 1.0:   # nobody for 1 s: turn on the spot to look
+                        act = (0.0, 0.0, a.search_w) if t0 - start < a.search_time else ZERO
                     lat = time.monotonic() - t0
                 else:
                     img = torch.from_numpy(bot.frame).permute(2, 0, 1).float() / 255.0
@@ -188,7 +200,7 @@ async def main():
                 prev, n = act, n + 1
                 if n % 10 == 0:
                     if a.approach:
-                        print(f"person box {area:.2f} of image" if area else "no person", end=" | ")
+                        print(f"person box {area:.2f} of image" if area else "no person, searching", end=" | ")
                     print(f"model vx {act[0]:+.2f} vy {act[1]:+.2f} wz {act[2]:+.2f} -> {'sent' if a.drive else 'would send'} "
                           f"{out[0]:+.2f} {out[1]:+.2f} {out[2]:+.2f}  ({lat * 1000:.0f} ms)")
                 await asyncio.sleep(max(0.0, 1.0 / a.rate - (time.monotonic() - t0)))
