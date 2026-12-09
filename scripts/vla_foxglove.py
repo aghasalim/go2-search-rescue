@@ -127,6 +127,16 @@ def infer(policy, post, x):
         return post(policy.select_action(x))
 
 
+def is_lying(clf, frame, b, min_conf=0.6):
+    """Crop the normalised box (+10% margin) out of the RGB frame and ask the posture classifier."""
+    h, w = frame.shape[:2]
+    bw, bh = b[2] - b[0], b[3] - b[1]
+    x1, y1 = int(max(0, b[0] - .1 * bw) * w), int(max(0, b[1] - .1 * bh) * h)
+    x2, y2 = int(min(1, b[2] + .1 * bw) * w), int(min(1, b[3] + .1 * bh) * h)
+    p = clf(frame[y1:y2, x1:x2, ::-1], verbose=False)[0].probs   # ultralytics wants BGR arrays
+    return clf.names[p.top1] == "lying" and float(p.top1conf) >= min_conf
+
+
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("model", nargs="?", default="")
@@ -145,6 +155,8 @@ async def main():
     ap.add_argument("--stop-area", type=float, default=0.4, help="approach: stop when the box covers this much")
     ap.add_argument("--any-pose", action="store_true",
                     help="approach: also go to standing people (default: only lying ones, wider than tall)")
+    ap.add_argument("--posture", metavar="CLS_PT",
+                    help="approach: only go to people this lying/sitting/standing classifier calls lying")
     ap.add_argument("--search-w", type=float, default=0.3, help="approach: turn rate (rad/s) while nobody is seen")
     ap.add_argument("--search-time", type=float, default=120.0, help="approach: give up searching after this (s)")
     ap.add_argument("--conf", type=float, default=0.3, help="approach: detector confidence threshold")
@@ -157,6 +169,7 @@ async def main():
     if a.approach:
         from ultralytics import YOLO
         yolo, dev = YOLO(os.path.expanduser(a.approach)), "mps" if torch.backends.mps.is_available() else "cpu"
+        clf = YOLO(os.path.expanduser(a.posture)) if a.posture else None
     else:
         policy, pre, post, dev = load(os.path.expanduser(a.model), a.replan, a.steps)
     print(f"{'approach' if a.approach else 'model'} on {dev} in {time.monotonic() - t:.0f} s, {'DRIVING' if a.drive else 'DRY RUN (log only)'}")
@@ -181,7 +194,9 @@ async def main():
                 elif a.approach:
                     r = yolo(bot.frame[:, :, ::-1], classes=[0], conf=a.conf, verbose=False, device=dev)[0]
                     boxes = [tuple(b) for b in r.boxes.xyxyn.tolist()]
-                    if not a.any_pose:                # lying = wider than tall in pixels; skips the spotters
+                    if clf and not a.any_pose:        # lying = what the posture classifier says
+                        boxes = [b for b in boxes if is_lying(clf, bot.frame, b)]
+                    elif not a.any_pose:              # lying = wider than tall in pixels; skips the spotters
                         boxes = [b for b in boxes if (b[2] - b[0]) * W > (b[3] - b[1]) * H]
                     act, area = approach_cmd(boxes, a.stop_area, v=a.speed)
                     close = close + 1 if area >= a.stop_area else 0
