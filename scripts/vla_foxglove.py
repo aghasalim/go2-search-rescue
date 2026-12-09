@@ -94,7 +94,7 @@ class Robot:
         await self.ws.send(b"\x01" + struct.pack("<I", 1) + twist_cdr(*a))
 
 
-def approach_cmd(boxes, stop_area, v=0.2, k_turn=1.5):
+def approach_cmd(boxes, stop_area, v=0.3, k_turn=1.5):
     """Person boxes (x1, y1, x2, y2) as fractions of the image -> (vx, vy, wz), area of the biggest.
     Turn to centre the biggest person, walk when roughly centred, stop once the box is big (close)."""
     if not boxes:
@@ -164,6 +164,7 @@ async def main():
         rx = asyncio.create_task(bot.receive())
         prev, n, zeros, area = ZERO, 0, 0, 0.0
         start, last_seen, arrived, close = time.monotonic(), -1e9, False, 0
+        fwd_since, fwd_area = None, 0.0
         try:
             while True:
                 t0 = time.monotonic()
@@ -189,7 +190,18 @@ async def main():
                         print(f"FOUND YOU: stopped, boxes {[[round(v, 2) for v in bx] for bx in boxes]}")
                         r.save(filename=f"found_{time.strftime('%H%M%S')}.jpg")   # what it stopped at
                     elif not area and t0 - last_seen > 1.0:   # nobody for 1 s: turn on the spot to look
-                        act = (0.0, 0.0, a.search_w) if t0 - start < a.search_time else ZERO
+                        act = (0.0, 0.0, a.search_w) if t0 - max(start, last_seen) < a.search_time else ZERO
+                    # walking but the person does not get bigger: the robot's own obstacle avoidance holds it
+                    if act[0] > 0 and fwd_since is None:
+                        fwd_since, fwd_area = t0, area
+                    elif act[0] > 0 and t0 - fwd_since > 4.0:
+                        if area < fwd_area * 1.1:
+                            arrived, act = True, ZERO
+                            print(f"ARRIVED: obstacle avoidance holds it in front of the person (box {area:.2f})")
+                            r.save(filename=f"found_{time.strftime('%H%M%S')}.jpg")
+                        fwd_since, fwd_area = t0, area
+                    elif act[0] <= 0:
+                        fwd_since = None
                     lat = time.monotonic() - t0
                 else:
                     img = torch.from_numpy(bot.frame).permute(2, 0, 1).float() / 255.0
@@ -222,8 +234,8 @@ async def main():
 if __name__ == "__main__":
     assert approach_cmd([], 0.25) == (ZERO, 0.0)
     assert approach_cmd([(0.0, 0.4, 0.2, 0.6)], 0.25)[0][2] > 0      # person on the left -> turn left
-    assert approach_cmd([(0.45, 0.4, 0.55, 0.6)], 0.25)[0][0] == 0.2  # centred and far -> walk
-    assert approach_cmd([(0.3, 0.4, 0.7, 0.8)], 0.25)[0][0] == 0.1    # nearly there -> slower
+    assert approach_cmd([(0.45, 0.4, 0.55, 0.6)], 0.25)[0][0] == 0.3  # centred and far -> walk
+    assert approach_cmd([(0.3, 0.4, 0.7, 0.8)], 0.25)[0][0] == 0.15   # nearly there -> slower
     assert approach_cmd([(0.0, 0.0, 1.0, 0.5)], 0.25)[0] == ZERO      # close -> stop
     assert len(twist_cdr(0.1, 0, 0.2)) == 52 and struct.unpack("<6d", twist_cdr(0.1, 0, 0.2)[4:])[5] == 0.2
     try:
