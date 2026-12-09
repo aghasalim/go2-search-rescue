@@ -142,13 +142,14 @@ button:disabled { opacity: .4; cursor: default; }
 /* driving by hand */
 .stick { position: absolute; z-index: 3; width: 150px; height: 150px; border-radius: 50%; touch-action: none;
   background: rgba(20, 24, 31, .55); border: 2px solid rgba(255, 255, 255, .6); }
-.stick .knob { position: absolute; width: 44%; aspect-ratio: 1; border-radius: 50%; transform: translate(-50%, -50%);
+/* knob sizes in % of its box both ways, no aspect-ratio: on iPadOS 27 under Size (zoom) an aspect-ratio box grows each time it moves */
+.stick .knob { position: absolute; width: 44%; height: 44%; border-radius: 50%; transform: translate(-50%, -50%);
   background: #6b7385; border: 2px solid #c9cfd9; pointer-events: none; }
 .stick.active .knob { background: var(--ok); border-color: #fff; }
 .stick .label { position: absolute; left: 0; right: 0; top: -22px; text-align: center; font-size: 12px; font-weight: 700;
   color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; pointer-events: none; }
 .stick.turn { width: 160px; height: 76px; border-radius: 999px; }
-.stick.turn .knob { width: auto; height: 84%; }
+.stick.turn .knob { width: 40%; height: 84%; } /* round in the 160 x 76 pill */
 /* phone upright, driving: [other buttons] [STOP] [stick] in the bottom bar (mirrored for the left hand) */
 .upright .controls.driving { align-items: stretch; }
 .upright .controls.driving > .side { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
@@ -324,6 +325,7 @@ p.bad { margin: 0; color: #fff; background: var(--stop); padding: 8px 12px; bord
   background: rgba(20, 24, 31, .55); border: 2px solid rgba(255, 255, 255, .6); }
 .stick.move .ring, .stick.one .ring { width: 128px; height: 128px; left: 74px; }
 .stick.turn .ring { width: 210px; height: 84px; border-radius: 999px; left: calc(100% - 115px); }
+.stick.turn .ring .knob { width: 33.6%; } /* round in the 210 x 84 ring */
 .stick.one .ring { left: calc(100% - 74px); }
 .left-hand .stick.move .ring { left: calc(100% - 74px); }
 .left-hand .stick.turn .ring { left: 115px; }

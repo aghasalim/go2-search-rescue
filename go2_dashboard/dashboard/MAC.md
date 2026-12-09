@@ -82,4 +82,6 @@ obstacle. Odometry drift is not corrected (no loop closure), so keep a session t
   sideways there is no room, so it switches to the full-screen camera layout. Half-screen Split View gets the phone layout.
   Sticks tested with simulated touch, also at the pad edges and at Size 125 % (stub robot got forward only / turn only,
   stop on release; Safari measures zoomed pages differently from Chrome, see `pointerRect` in settings.ts).
+  Also on iPadOS 27 (iPad Air 11" M4 Simulator) at 125 % and 150 %: there a stick knob sized with `aspect-ratio` grew
+  into a tall bar after the first drag, so knobs now set width and height in % (styles.css, `.stick .knob`).
   Not tested on a real iPad.
