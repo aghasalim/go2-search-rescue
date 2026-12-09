@@ -146,7 +146,9 @@ async def main():
     ap.add_argument("--any-pose", action="store_true",
                     help="approach: also go to standing people (default: only lying ones, wider than tall)")
     ap.add_argument("--search-w", type=float, default=0.3, help="approach: turn rate (rad/s) while nobody is seen")
-    ap.add_argument("--search-time", type=float, default=40.0, help="approach: give up searching after this (s)")
+    ap.add_argument("--search-time", type=float, default=120.0, help="approach: give up searching after this (s)")
+    ap.add_argument("--wander", type=float, default=5.0,
+                    help="approach: after a full turn with nobody seen, walk straight this long (s), then look again")
     a = ap.parse_args()
 
     t = time.monotonic()
@@ -190,7 +192,10 @@ async def main():
                         print(f"FOUND YOU: stopped, boxes {[[round(v, 2) for v in bx] for bx in boxes]}")
                         r.save(filename=f"found_{time.strftime('%H%M%S')}.jpg")   # what it stopped at
                     elif not area and t0 - last_seen > 1.0:   # nobody for 1 s: turn on the spot to look
-                        act = (0.0, 0.0, a.search_w) if t0 - max(start, last_seen) < a.search_time else ZERO
+                        searching = t0 - max(start, last_seen)
+                        turn = 2 * math.pi / a.search_w            # one full turn
+                        walk = (searching % (turn + a.wander)) >= turn
+                        act = ZERO if searching > a.search_time else (0.3, 0.0, 0.0) if walk else (0.0, 0.0, a.search_w)
                     # walking but the person does not get bigger: the robot's own obstacle avoidance holds it
                     if act[0] > 0 and fwd_since is None:
                         fwd_since, fwd_area = t0, area
@@ -220,7 +225,8 @@ async def main():
                 prev, n = act, n + 1
                 if n % 10 == 0:
                     if a.approach:
-                        print("ARRIVED" if arrived else f"person box {area:.2f}" if area else "no person, searching", end=" | ")
+                        print("ARRIVED" if arrived else f"person box {area:.2f}" if area else
+                              "no person, wandering" if act[0] > 0 else "no person, searching", end=" | ")
                     print(f"model vx {act[0]:+.2f} vy {act[1]:+.2f} wz {act[2]:+.2f} -> {'sent' if a.drive else 'would send'} "
                           f"{out[0]:+.2f} {out[1]:+.2f} {out[2]:+.2f}  ({lat * 1000:.0f} ms)")
                 await asyncio.sleep(max(0.0, 1.0 / a.rate - (time.monotonic() - t0)))
