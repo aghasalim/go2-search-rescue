@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Run the SmolVLA driver from any laptop (Mac too) on the robot Wi-Fi, without ROS.
+
+Talks to the robot's Foxglove bridge (ws://<robot>:8765): camera and LiDAR in, cmd_vel out.
+The safety rule of our ROS safety guard (go2_nav/geometry.py) runs here on the robot's scan,
+because no ROS guard node runs in this setup. Dry run by default: it only logs.
+
+  python scripts/vla_foxglove.py ~/smolvla_go2_scan_v1                 # log only
+  python scripts/vla_foxglove.py ~/smolvla_go2_scan_v1 --drive         # publishes /go2_01/cmd_vel
+Ctrl+C stops the dog. Needs: pip install "lerobot[smolvla]" av websockets mcap-ros2-support
+"""
+import argparse
+import asyncio
+import json
+import math
+import os
+import struct
+import sys
+import time
+
+import av
+import numpy as np
+import torch
+import websockets
+from mcap_ros2._dynamic import generate_dynamic
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "ros2_ws", "src", "go2_nav", "go2_nav"))
+from geometry import guard, sector_min  # noqa: E402  (pure Python, no ROS)
+
+W, H = 448, 252     # same as scripts/mcap_to_lerobot.py
+TASK = "find the person lying on the floor and stop one meter in front of them"
+ZERO = (0.0, 0.0, 0.0)
+
+
+def twist_cdr(vx, vy, wz):
+    """geometry_msgs/Twist as CDR (little endian): header + linear xyz + angular xyz."""
+    return b"\x00\x01\x00\x00" + struct.pack("<6d", vx, vy, 0.0, 0.0, 0.0, wz)
+
+
+class Robot:
+    def __init__(self, ws, ns):
+        self.ws, self.ns = ws, ns
+        self.codec = av.CodecContext.create("h264", "r")
+        self.frame = self.scan = None
+        self.frame_t = self.scan_t = 0.0
+        self.subs, self.dec = {}, {}
+
+    async def setup(self, drive):
+        want = {f"{self.ns}/camera/video/h264", f"{self.ns}/scan"}
+        while len(self.subs) < len(want):
+            m = await self.ws.recv()
+            if isinstance(m, bytes):
+                continue
+            m = json.loads(m)
+            if m.get("op") != "advertise":
+                continue
+            for c in m["channels"]:
+                if c["topic"] in want and c["topic"] not in self.subs.values():
+                    sid = len(self.subs) + 1
+                    self.subs[sid] = c["topic"]
+                    self.dec[sid] = generate_dynamic(c["schemaName"], c["schema"])[c["schemaName"]]
+                    await self.ws.send(json.dumps({"op": "subscribe",
+                                                   "subscriptions": [{"id": sid, "channelId": c["id"]}]}))
+        if drive:
+            await self.ws.send(json.dumps({"op": "advertise", "channels": [{
+                "id": 1, "topic": f"{self.ns}/cmd_vel", "encoding": "cdr",
+                "schemaName": "geometry_msgs/msg/Twist"}]}))
+
+    async def receive(self):
+        async for m in self.ws:
+            if not isinstance(m, bytes) or m[0] != 0x01:
+                continue
+            sid = struct.unpack_from("<I", m, 1)[0]
+            msg = self.dec[sid](m[13:])
+            if self.subs[sid].endswith("/scan"):
+                self.scan, self.scan_t = msg, time.monotonic()
+                continue
+            try:
+                for p in self.codec.parse(bytes(msg.data)):
+                    for fr in self.codec.decode(p):
+                        self.frame = fr.to_ndarray(width=W, height=H, format="rgb24")
+                        self.frame_t = time.monotonic()
+            except av.error.InvalidDataError:      # packets before the first keyframe
+                pass
+
+    def obstacle(self, vx, vy):
+        s = self.scan
+        if s is None or math.hypot(vx, vy) < 1e-3:
+            return float("inf")
+        return sector_min(s.ranges, s.angle_min, s.angle_increment, math.atan2(vy, vx),
+                          math.radians(35), s.range_min, s.range_max)
+
+    async def send(self, a):
+        await self.ws.send(b"\x01" + struct.pack("<I", 1) + twist_cdr(*a))
+
+
+def load(model, replan, steps):
+    from lerobot.policies.factory import make_pre_post_processors
+    from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
+    dev = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+    p = SmolVLAPolicy.from_pretrained(model).to(dev)
+    p.train(False)
+    p.config.n_action_steps = replan     # replan often instead of 50 steps open loop
+    p.config.num_steps = steps           # flow-matching steps: fewer is faster
+    pre, post = make_pre_post_processors(p.config, pretrained_path=model,
+                                         preprocessor_overrides={"device_processor": {"device": dev}})
+    p.reset()
+    return p, pre, post, dev
+
+
+def infer(policy, post, x):
+    with torch.inference_mode():
+        return post(policy.select_action(x))
+
+
+async def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("model")
+    ap.add_argument("--robot", default="10.32.1.59")
+    ap.add_argument("--ns", default="/go2_01")
+    ap.add_argument("--drive", action="store_true", help="publish commands (default: log only)")
+    ap.add_argument("--rate", type=float, default=10.0)
+    ap.add_argument("--replan", type=int, default=5)
+    ap.add_argument("--steps", type=int, default=10)
+    ap.add_argument("--max-v", type=float, default=0.3)
+    ap.add_argument("--max-w", type=float, default=0.5)
+    ap.add_argument("--stop-at", type=float, default=0.75)   # same as robot.launch.py
+    ap.add_argument("--slow-at", type=float, default=1.3)
+    ap.add_argument("--task", default=TASK)
+    a = ap.parse_args()
+
+    t = time.monotonic()
+    policy, pre, post, dev = load(os.path.expanduser(a.model), a.replan, a.steps)
+    print(f"model on {dev} in {time.monotonic() - t:.0f} s, {'DRIVING' if a.drive else 'DRY RUN (log only)'}")
+
+    async with websockets.connect(f"ws://{a.robot}:8765", max_size=None,
+                                  subprotocols=["foxglove.sdk.v1", "foxglove.websocket.v1"]) as ws:
+        bot = Robot(ws, a.ns)
+        await bot.setup(a.drive)
+        rx = asyncio.create_task(bot.receive())
+        prev, n, zeros = ZERO, 0, 0
+        try:
+            while True:
+                t0 = time.monotonic()
+                if bot.frame is None or t0 - bot.frame_t > 0.5:
+                    if n % 10 == 0:
+                        print("waiting for camera frames")
+                    policy.reset()
+                    act, lat = ZERO, 0.0
+                else:
+                    img = torch.from_numpy(bot.frame).permute(2, 0, 1).float() / 255.0
+                    x = pre({"observation.images.camera1": img,
+                             "observation.state": torch.tensor(prev, dtype=torch.float32), "task": a.task})
+                    act = await asyncio.to_thread(infer, policy, post, x)   # camera keeps decoding meanwhile
+                    act = tuple(float(v) for v in act.float().cpu().numpy().reshape(-1)[:3])
+                    lat = time.monotonic() - t0
+                now = time.monotonic()
+                out = guard(*act, estop=False, cmd_age=0.0, scan_age=now - bot.scan_t,
+                            obstacle=bot.obstacle(act[0], act[1]), max_v=a.max_v, max_w=a.max_w,
+                            stop_at=a.stop_at, slow_at=a.slow_at, scan_timeout=1.0)
+                if a.drive and (any(out) or zeros < 5):        # a few zeros, then stay quiet
+                    await bot.send(out)
+                zeros = 0 if any(out) else zeros + 1
+                prev, n = act, n + 1
+                if n % 10 == 0:
+                    print(f"model vx {act[0]:+.2f} vy {act[1]:+.2f} wz {act[2]:+.2f} -> {'sent' if a.drive else 'would send'} "
+                          f"{out[0]:+.2f} {out[1]:+.2f} {out[2]:+.2f}  ({lat * 1000:.0f} ms)")
+                await asyncio.sleep(max(0.0, 1.0 / a.rate - (time.monotonic() - t0)))
+        finally:
+            if a.drive:
+                for _ in range(3):
+                    await bot.send(ZERO)
+            rx.cancel()
+
+
+if __name__ == "__main__":
+    assert len(twist_cdr(0.1, 0, 0.2)) == 52 and struct.unpack("<6d", twist_cdr(0.1, 0, 0.2)[4:])[5] == 0.2
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("stopped")
