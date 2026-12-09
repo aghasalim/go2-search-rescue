@@ -1,7 +1,7 @@
 // Pieces shared by the three layouts.
 import { useEffect, useRef, useState, type PointerEvent as PE, type ReactNode } from 'react';
 import type { Dash, MapState, Person, Theme } from './types.ts';
-import { alertOf, clock, describe, modeOf, newPerson, type Mode, type Seen } from './logic.ts';
+import { alertOf, clock, describe, LOW_BATTERY, modeOf, newPerson, type Mode, type Seen } from './logic.ts';
 import { act, api, mapCmd } from './data.ts';
 import { input, onReset, resetSticks, stopNow } from './drive.ts';
 import { getPrefs, pointerRect, setPrefs } from './settings.ts';
@@ -45,6 +45,21 @@ export function LinkDot({ ok }: { ok: boolean }) {
   return <span className={`dot ${ok ? '' : 'bad'}`} role="img" aria-label={ok ? 'Link to robot: connected' : 'Link to robot: lost'} />;
 }
 
+/** The robot's battery: an icon filled to the level (amber at 40 % and below, red from the low-battery alert) and the number. */
+export function Battery({ pct }: { pct: number }) {
+  const w = (18 * Math.min(Math.max(pct, 0), 100)) / 100;
+  return (
+    <span className={`battery ${pct <= LOW_BATTERY ? 'low' : pct <= 40 ? 'mid' : ''}`} role="img" aria-label={`Robot battery ${pct}%`} title="Robot battery">
+      <svg viewBox="0 0 28 14" aria-hidden="true">
+        <rect x="1" y="1" width="23" height="12" rx="3" fill="none" stroke="currentColor" strokeWidth="2" />
+        <rect x="25" y="4.5" width="2.5" height="5" rx="1" fill="currentColor" />
+        <rect className="lvl" x="3.5" y="3.5" width={w} height="7" rx="1.5" />
+      </svg>
+      {pct}%
+    </span>
+  );
+}
+
 export function GearButton({ onClick }: { onClick: () => void }) {
   return (
     <button className="iconbtn" onClick={onClick} aria-label="Customize layout and connection">
@@ -64,7 +79,7 @@ export function StatusBar({ d, theme, onTheme, onSettings, children }:
       <span className={`mode ${m}`}>{MODE_LABEL[m]}</span>
       <span className="title" aria-live="polite"><b>{title}</b><small>{sub}</small></span>
       {children}
-      {bat != null && <span className="battery">{bat}%</span>}
+      {bat != null && <Battery pct={bat} />}
       <ThemeButton theme={theme} onTheme={onTheme} />
       <GearButton onClick={onSettings} />
     </header>

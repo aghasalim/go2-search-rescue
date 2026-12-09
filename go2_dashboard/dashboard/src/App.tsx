@@ -8,7 +8,7 @@ import { MapView } from './MapView.tsx';
 import { Cloud3D } from './Cloud3D.tsx';
 import { SettingsSheet } from './SettingsSheet.tsx';
 import {
-  ActionsMenu, AlertBanner, Arrow, beep, CameraView, Controls, DecisionLog, FoundToast, GearButton, headline, LinkDot, MODE_LABEL,
+  ActionsMenu, AlertBanner, Arrow, Battery, beep, CameraView, Controls, DecisionLog, FoundToast, GearButton, headline, LinkDot, MODE_LABEL,
   MapMenu, NearChips, Orders, PeopleList, PeoplePeek, PeopleSheet, PickHint, RobotActions, sideButtons, StatusBar, Stick, StopButton,
   ThemeButton, useNewPerson,
 } from './panels.tsx';
@@ -166,7 +166,7 @@ function Cockpit(c: Ctx & { onTheme: () => void }) {
       <div className="hud top" aria-live="polite"><span className={`mode ${m}`}>{MODE_LABEL[m]}</span><b>{title}</b></div>
       <div className="hud right">
         <LinkDot ok={d.link} />
-        {d.ctrl.robot.battery != null && <b>{d.ctrl.robot.battery}%</b>}
+        {d.ctrl.robot.battery != null && <Battery pct={d.ctrl.robot.battery} />}
         <ThemeButton theme={c.p.theme} onTheme={c.onTheme} />
         <GearButton onClick={c.onSettings} />
       </div>

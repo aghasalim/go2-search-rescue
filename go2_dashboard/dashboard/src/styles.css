@@ -43,7 +43,11 @@ button:disabled { opacity: .4; cursor: default; }
 .title { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .title b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .title small { font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.battery { font-weight: 700; white-space: nowrap; }
+.battery { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; white-space: nowrap; }
+.battery svg { width: 30px; height: 15px; flex: none; }
+.battery .lvl { fill: var(--ok); }
+.battery.mid .lvl { fill: var(--warn); }
+.battery.low .lvl { fill: var(--stop); }
 @media (max-width: 599px) { /* phones: room for the title; the theme switch is in Settings */
   .status .theme { display: none; }
   .status { gap: 8px; min-height: 56px; padding: 4px 8px 4px 14px; }
