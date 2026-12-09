@@ -16,5 +16,6 @@ setup(
     entry_points={"console_scripts": [
         "bridge = go2_nav.bridge:main",
         "safety_guard = go2_nav.safety_guard:main",
+        "vla = go2_nav.vla_node:main",
     ]},
 )
