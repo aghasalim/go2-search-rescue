@@ -38,6 +38,31 @@ bash go2_dashboard/run_on_laptop.sh        # on the robot's Wi-Fi: detector + co
 It rebuilds the dashboard by itself after a pull that changed it. With the robot, Docker Desktop needs **Enable host networking**
 (Settings › Resources › Network); Windows, step by step: [go2_dashboard/WINDOWS.md](go2_dashboard/WINDOWS.md); details: [go2_dashboard/README.md](go2_dashboard/README.md), sections 3 and 4.
 
+## Model optimization: every step against the baseline
+
+![Latency of one SmolVLA action chunk after each optimization step, on the server GPU and on the MacBook M4](results/smolvla/optimization_steps.png)
+
+The baseline is our fine-tuned SmolVLA (`smolvla_go2_scan_v1`) in fp32 with 10 flow-matching steps. Each row keeps the
+steps above it and is measured on the same 184 held-out frames (server GPU):
+
+| Step | Latency per chunk | Chunks per second | Model size | Turn direction correct | Error wz (rad/s) |
+|---|---|---|---|---|---|
+| fp32 baseline | 161.9 ms | 6.2 | 1800 MB | 96% | 0.239 |
+| + bf16 weights (quantization) | 126.2 ms | 7.9 | 900 MB | 96% | 0.240 |
+| + 3 flow-matching steps instead of 10 | 57.7 ms | 17.3 | 1800 MB | 99% | 0.226 |
+| + CUDA graphs (compiled) | 21.1 ms | 47.4 | 1800 MB | 99% | 0.225 |
+| + TensorRT bf16 engine | 11.9 ms | 84.0 | 893 MB | 99% | 0.225 |
+| + distillation to 2 of 16 layers | 5.9 ms | 169.5 | 442 MB | 95% | 0.245 |
+
+- **27× faster and a quarter of the size** on the server GPU, with the turn direction still right in 95% of the frames.
+- **On the MacBook M4 that drives the dog:** 272 ms → 101 ms per chunk (2.7× faster, 453 MB). TensorRT and CUDA graphs
+  do not exist there and half precision alone gives no speed; fewer flow steps and fewer layers do.
+- **Tried and dropped:** int8 and int4 weights, an int8 TensorRT engine, pruning (30%, 50%, 2:4) and 1 flow step: slower,
+  less accurate, or both.
+
+Full report with every measurement, the dropped steps and the test of the small model in the simulator:
+[`results/smolvla/optimization_report.md`](results/smolvla/optimization_report.md).
+
 ## ROS 2 integration: TF tree
 
 ![TF tree of the real Go2 with a description per frame](results/ros_graph/real_go2_recording_4_dec/tf_explained.png)

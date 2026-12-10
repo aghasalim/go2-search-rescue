@@ -40,6 +40,10 @@ Files in this folder:
 
 ## Summary: from the baseline to the deployed model
 
+![Latency of one action chunk after each step, server GPU and MacBook M4](optimization_steps.png)
+
+Chart drawn by [`scripts/plot_optimization_steps.py`](../../scripts/plot_optimization_steps.py) from the numbers below.
+
 Each row keeps the steps above it; every row is compared with the fp32 baseline on the same 184 held-out frames
 (`smolvla_go2_scan_v1`, episodes 20-22, same flow-matching noise). Numbers come from the sections below.
 
