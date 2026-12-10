@@ -200,6 +200,12 @@ class PersonSearch:
                 from yolo_posture import classify_posture  # noqa: E402  (next to the .pt, with posture_clf.npz)
                 self.pose = classify_posture
 
+    def _lying(self, px, kp, shape, min_p=0.8):
+        """smoke_y11 posture says lying with p >= min_p. On run_1210_144012 the real lying person scored >= 0.99;
+        an office chair with a backpack scored 0.5-0.7 when close (run_1210_150516: the dog stopped at it)."""
+        name, p = self.pose(px, kp, shape, return_probs=True)
+        return name == "lying" and p is not None and p[0] >= min_p
+
     def lying_people(self, frame):
         """Normalised boxes (x1, y1, x2, y2) of people the posture classifier calls lying
         (without a classifier: wider than tall in pixels)."""
@@ -207,7 +213,7 @@ class PersonSearch:
         boxes = [tuple(b) for b in r.boxes.xyxyn.tolist()]
         if self.pose:
             return [b for b, px, kp in zip(boxes, r.boxes.xyxy.cpu().numpy(), r.keypoints.data.cpu().numpy())
-                    if not above_floor(b) and self.pose(px, kp, r.orig_shape) == "lying"]
+                    if not above_floor(b) and self._lying(px, kp, r.orig_shape)]
         if self.clf:
             return [b for b in boxes if is_lying(self.clf, frame, b)]
         return [b for b in boxes if (b[2] - b[0]) * W > (b[3] - b[1]) * H]
