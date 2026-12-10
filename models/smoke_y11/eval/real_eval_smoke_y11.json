@@ -1,0 +1,229 @@
+{
+ "model": "/mnt/d/roomgen/runs/person_sweep/smoke_y11/weights/best.pt",
+ "posture": "clf",
+ "conf": 0.25,
+ "imgsz": 640,
+ "rows": {
+  "none/webcam": {
+   "found": 0.9939024390243902,
+   "posture": 0.8711656441717791,
+   "lying_found": 0.9285714285714286,
+   "fp_per_img": 0.17682926829268292,
+   "n": 164,
+   "confusion": {
+    "lying->lying": 65,
+    "lying->missed": 1,
+    "lying->person": 2,
+    "lying->sitting": 2,
+    "sitting->person": 4,
+    "sitting->sitting": 47,
+    "standing->person": 8,
+    "standing->sitting": 5,
+    "standing->standing": 30
+   }
+  },
+  "none/rf_lying": {
+   "found": 1.0,
+   "posture": 1.0,
+   "lying_found": 1.0,
+   "fp_per_img": 0.034482758620689655,
+   "n": 29,
+   "confusion": {
+    "lying->lying": 29
+   }
+  },
+  "none/go2": {
+   "found": 0.8857545839210155,
+   "posture": 0.8990825688073395,
+   "lying_found": 0.8789237668161435,
+   "fp_per_img": 0.08374875373878365,
+   "n": 709,
+   "confusion": {
+    "lying->lying": 196,
+    "lying->missed": 24,
+    "lying->person": 3,
+    "person->lying": 27,
+    "person->missed": 43,
+    "person->person": 24,
+    "person->sitting": 7,
+    "person->standing": 25,
+    "sitting->lying": 5,
+    "sitting->missed": 12,
+    "sitting->person": 14,
+    "sitting->sitting": 106,
+    "sitting->standing": 26,
+    "standing->lying": 5,
+    "standing->missed": 2,
+    "standing->person": 2,
+    "standing->standing": 188
+   }
+  },
+  "dark/webcam": {
+   "found": 0.9207317073170732,
+   "posture": 0.8211920529801324,
+   "lying_found": 0.9428571428571428,
+   "fp_per_img": 0.1524390243902439,
+   "n": 164,
+   "confusion": {
+    "lying->lying": 66,
+    "lying->missed": 1,
+    "lying->person": 1,
+    "lying->sitting": 2,
+    "sitting->lying": 1,
+    "sitting->missed": 4,
+    "sitting->person": 7,
+    "sitting->sitting": 39,
+    "standing->lying": 1,
+    "standing->missed": 8,
+    "standing->person": 14,
+    "standing->sitting": 1,
+    "standing->standing": 19
+   }
+  },
+  "dark/rf_lying": {
+   "found": 1.0,
+   "posture": 1.0,
+   "lying_found": 1.0,
+   "fp_per_img": 0.034482758620689655,
+   "n": 29,
+   "confusion": {
+    "lying->lying": 29
+   }
+  },
+  "dark/go2": {
+   "found": 0.770098730606488,
+   "posture": 0.9083503054989817,
+   "lying_found": 0.7623318385650224,
+   "fp_per_img": 0.08075772681954138,
+   "n": 709,
+   "confusion": {
+    "lying->lying": 170,
+    "lying->missed": 51,
+    "lying->person": 2,
+    "person->lying": 13,
+    "person->missed": 71,
+    "person->person": 9,
+    "person->sitting": 4,
+    "person->standing": 29,
+    "sitting->lying": 6,
+    "sitting->missed": 22,
+    "sitting->person": 10,
+    "sitting->sitting": 102,
+    "sitting->standing": 23,
+    "standing->lying": 1,
+    "standing->missed": 19,
+    "standing->person": 2,
+    "standing->sitting": 1,
+    "standing->standing": 174
+   }
+  },
+  "smoke/webcam": {
+   "found": 0.9207317073170732,
+   "posture": 0.8940397350993378,
+   "lying_found": 0.8428571428571429,
+   "fp_per_img": 0.21951219512195122,
+   "n": 164,
+   "confusion": {
+    "lying->lying": 59,
+    "lying->missed": 8,
+    "lying->person": 1,
+    "lying->sitting": 2,
+    "sitting->missed": 1,
+    "sitting->sitting": 50,
+    "standing->missed": 4,
+    "standing->person": 10,
+    "standing->sitting": 3,
+    "standing->standing": 26
+   }
+  },
+  "smoke/rf_lying": {
+   "found": 1.0,
+   "posture": 1.0,
+   "lying_found": 1.0,
+   "fp_per_img": 0.034482758620689655,
+   "n": 29,
+   "confusion": {
+    "lying->lying": 29
+   }
+  },
+  "smoke/go2": {
+   "found": 0.8095909732016925,
+   "posture": 0.904296875,
+   "lying_found": 0.8026905829596412,
+   "fp_per_img": 0.05782652043868395,
+   "n": 709,
+   "confusion": {
+    "lying->lying": 179,
+    "lying->missed": 43,
+    "lying->person": 1,
+    "person->lying": 21,
+    "person->missed": 64,
+    "person->person": 15,
+    "person->sitting": 4,
+    "person->standing": 22,
+    "sitting->lying": 3,
+    "sitting->missed": 21,
+    "sitting->person": 14,
+    "sitting->sitting": 100,
+    "sitting->standing": 25,
+    "standing->lying": 1,
+    "standing->missed": 7,
+    "standing->person": 5,
+    "standing->standing": 184
+   }
+  },
+  "blur/webcam": {
+   "found": 0.8536585365853658,
+   "posture": 0.8571428571428571,
+   "lying_found": 0.6142857142857143,
+   "fp_per_img": 0.23780487804878048,
+   "n": 164,
+   "confusion": {
+    "lying->lying": 43,
+    "lying->missed": 24,
+    "lying->sitting": 3,
+    "sitting->person": 2,
+    "sitting->sitting": 49,
+    "standing->person": 14,
+    "standing->sitting": 1,
+    "standing->standing": 28
+   }
+  },
+  "blur/rf_lying": {
+   "found": 1.0,
+   "posture": 1.0,
+   "lying_found": 1.0,
+   "fp_per_img": 0.0,
+   "n": 29,
+   "confusion": {
+    "lying->lying": 29
+   }
+  },
+  "blur/go2": {
+   "found": 0.8110014104372355,
+   "posture": 0.9007782101167315,
+   "lying_found": 0.8026905829596412,
+   "fp_per_img": 0.06181455633100698,
+   "n": 709,
+   "confusion": {
+    "lying->lying": 179,
+    "lying->missed": 41,
+    "lying->person": 3,
+    "person->lying": 18,
+    "person->missed": 65,
+    "person->person": 17,
+    "person->sitting": 6,
+    "person->standing": 20,
+    "sitting->lying": 8,
+    "sitting->missed": 22,
+    "sitting->person": 9,
+    "sitting->sitting": 98,
+    "sitting->standing": 26,
+    "standing->lying": 2,
+    "standing->missed": 6,
+    "standing->person": 3,
+    "standing->standing": 186
+   }
+  }
+ }
+}
