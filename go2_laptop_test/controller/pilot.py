@@ -21,13 +21,14 @@ import heapq
 import math
 
 MAX_V, MAX_W = 0.3, 0.5        # AI speed caps (the hand caps in server.py are higher)
-STOP_AT, SLOW_AT = 0.5, 0.8    # m from the body centre (base_link; the nose is ~0.35 m ahead of it): stop / slow down
+STOP_AT, SLOW_AT = 0.45, 0.7   # m from the body centre (base_link; the nose is ~0.35 m ahead of it): stop / slow down
+                               # (10 Dec: was 0.5 / 0.8; lowered so it gets nearer to people and through desk gaps)
 CORRIDOR = 0.18                # half-width of the path checked ahead (Go2 is 0.31 m wide): door frames beside it are fine
 SIDE = 0.40                    # something this close beside the path (up to 0.6 m ahead): walk at half speed
 TURN_NEAR, TURN_SLOW = 0.45, 0.25   # anything this close (any side): turn at most this fast (the 0.7 m body sweeps around)
 BODY_X, BODY_Y = 0.36, 0.16    # the dog's own footprint around base_link: map obstacles inside it are stale (it stands there)
 MAP_NEAR = 1.5                 # obstacles of the 3D map this close are added to the live 2D scan
-PLAN_CLEAR, TIGHT_COST = 0.30, 20.0   # routes keep this far from obstacles (> CORRIDOR, so the obstacle rule does not stop
+PLAN_CLEAR, TIGHT_COST = 0.22, 20.0   # (10 Dec: was 0.30) routes keep this far from obstacles (> CORRIDOR, so the obstacle rule does not stop
                                # the dog on its own route); closer cells cost this much: used only to get out of a tight spot
 ESCAPE = 0.5                   # ... and only to walk out of the tight spot the dog stands in, this far at most: a route
                                # never goes into a narrower gap (the obstacle rule would hold the dog in it for good)
@@ -506,7 +507,7 @@ def selftest():
     assert obstacle_ahead([[0.6, 0.0]], 0.3, 0) == 0.6 and obstacle_ahead([[0.6, 0.0]], -0.3, 0) == math.inf
     assert obstacle_ahead([[0.4, 0.3], [0.4, -0.25]], 0.3, 0) == math.inf, "beside the path (door frame): not in the way"
     assert guard(1, 0, 2, 0.45) == (0.0, 0.0, MAX_W), "walking stops before an obstacle, turning stays"
-    assert abs(guard(0.3, 0, 0, 0.65)[0] - 0.15) < 1e-9, "slows down between SLOW_AT and STOP_AT"
+    assert abs(guard(0.3, 0, 0, (STOP_AT + SLOW_AT) / 2)[0] - 0.15) < 1e-9, "slows down between SLOW_AT and STOP_AT"
     assert guard(0.3, 0, 0, 0.9)[0] == 0.3, "full speed 0.9 m from an obstacle"
     ahead, beside, around = clearance([[0.4, 0.3], [2.0, 0.0]], 0.3, 0)
     assert (ahead, beside) == (2.0, True) and abs(around - 0.5) < 1e-9
