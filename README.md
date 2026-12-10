@@ -54,6 +54,9 @@ steps above it and is measured on the same 184 held-out frames (server GPU):
 | + TensorRT bf16 engine | 11.9 ms | 84.0 | 893 MB | 99% | 0.225 |
 | + distillation to 2 of 16 layers | 5.9 ms | 169.5 | 442 MB | 95% | 0.245 |
 
+The two 1800 MB rows after bf16 were measured with the fp32 weights cast to bf16 on the fly, so the stored file is
+still 1800 MB; the TensorRT engines store bf16 weights.
+
 - **27× faster and a quarter of the size** on the server GPU, with the turn direction still right in 95% of the frames.
 - **On the MacBook M4 that drives the dog:** 272 ms → 101 ms per chunk (2.7× faster, 453 MB). TensorRT and CUDA graphs
   do not exist there and half precision alone gives no speed; fewer flow steps and fewer layers do.
