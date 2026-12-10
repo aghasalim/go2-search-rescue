@@ -18,6 +18,18 @@ HOWEST Edge-AI & Robotics (Fall 2026). A Unitree Go2 Air searches an unknown cla
 
 Out of scope: real disaster conditions, outdoor use, medical triage, and any learned walking gait.
 
+## Dashboard
+
+Anyone in the team can open the newest dashboard after a `git pull`, on macOS, Linux or Windows (in WSL). It only needs Docker:
+
+```bash
+bash go2_dashboard/run_on_laptop.sh demo   # no robot: stub robot + demo map, then open http://localhost:8080/dash/?t=demo
+bash go2_dashboard/run_on_laptop.sh        # on the robot's Wi-Fi: detector + controller + LiDAR map, open the DASHBOARD link it prints
+```
+
+It rebuilds the dashboard by itself after a pull that changed it. With the robot, Docker Desktop needs **Enable host networking**
+(Settings › Resources › Network); Windows setup and details: [go2_dashboard/README.md](go2_dashboard/README.md), sections 3 and 4.
+
 ## Team
 
 | Person | Role |

@@ -32,6 +32,10 @@ python3 -m venv .venv && .venv/bin/pip install numpy
 
 ## 3. Try it without the robot
 
+Any laptop with Docker (macOS, Linux, Windows WSL): `bash run_on_laptop.sh demo`, then open http://localhost:8080/dash/?t=demo.
+That is the real controller and AI pilot (`go2_laptop_test/controller`) with a stub robot and the saved demo map.
+To change the app (Node.js 20.19+ and Python on the laptop, the page reloads on every save):
+
 ```bash
 bash dashboard/run_demo_mac.sh  # stub robot :8080 + demo map :8081 + dashboard :5173; Ctrl+C stops all three
 ```
