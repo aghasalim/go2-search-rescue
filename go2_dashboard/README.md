@@ -32,6 +32,10 @@ python3 -m venv .venv && .venv/bin/pip install numpy
 
 ## 3. Try it without the robot
 
+Any laptop with Docker (macOS, Linux, Windows WSL): `bash run_on_laptop.sh demo`, then open http://localhost:8080/dash/?t=demo.
+That is the real controller and AI pilot (`go2_laptop_test/controller`) with a stub robot and the saved demo map.
+To change the app (Node.js 20.19+ and Python on the laptop, the page reloads on every save):
+
 ```bash
 bash dashboard/run_demo_mac.sh  # stub robot :8080 + demo map :8081 + dashboard :5173; Ctrl+C stops all three
 ```
@@ -44,7 +48,7 @@ On a phone on the same Wi-Fi: `http://<mac-ip>:5173` (System Settings › Wi-Fi 
 Same setup as `go2_laptop_test` (it must sit next to this folder, as in the repo): laptop on the robot's Wi-Fi, Docker
 running, nothing installed on the robot. Works on macOS, Linux and Windows (WSL); no Node.js or Python needed on the laptop.
 - Docker Desktop (4.34 or newer): Settings › Resources › Network › **Enable host networking** (the containers use `--network host`).
-- Windows: run it in a WSL terminal (e.g. Ubuntu) on a clone made inside WSL (`cd ~ && git clone ...`, not under `/mnt/c`),
+- Windows (step by step: `go2_dashboard/WINDOWS.md`): run it in a WSL terminal (e.g. Ubuntu) on a clone made inside WSL (`cd ~ && git clone ...`, not under `/mnt/c`),
   with Docker Desktop › Settings › Resources › WSL integration on for that distro. Allow Docker through the Windows
   firewall when asked (the robot and the phone connect in). Docker Engine inside WSL instead of Docker Desktop works too,
   with `networkingMode=mirrored` under `[wsl2]` in `%UserProfile%\.wslconfig` (then `wsl --shutdown`).
