@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(__file__))
-from explore_map import Coverage, GoalClock, pick_goal, steer  # noqa: E402
+from explore_map import Coverage, GoalClock, pick_goal, steer, view_cone  # noqa: E402
 from mcap_to_lerobot import scan_points  # noqa: E402
 from vla_foxglove import guard, sector_min  # noqa: E402
 
@@ -115,7 +115,7 @@ def lidar(g, pose, n=360, rmax=8.0):
 
 
 def run(g, start, sim_time, open_only=False, speed=0.4, max_w=0.5, stop_at=0.75, slow_at=1.3, dt=0.1, drift=0.0,
-        seed=0, policy=None, on_step=None, act_noise=0.0, real_turn=False):
+        seed=0, policy=None, on_step=None, act_noise=0.0, real_turn=False, look=0.0):
     """Returns (fraction of the true free floor walked near, seconds used, path).
     drift: the explorer gets a pose that drifts like scan matching (this share of each step's distance as error,
     plus a slow heading error); the score uses the true path.
@@ -124,11 +124,13 @@ def run(g, start, sim_time, open_only=False, speed=0.4, max_w=0.5, stop_at=0.75,
     on_step(map image, previous command, command) is called every tick (to record training data).
     real_turn: turn like our Go2 does (measured 10 Dec): nothing below ~0.25 rad/s, 0.2 rad/s when asked 0.5.
     act_noise: slowly varying error on the executed turn rate (rad/s), so recorded data also shows recoveries;
-    on_step still gets the clean command as the label."""
+    on_step still gets the clean command as the label.
+    look: search mode (Coverage look). Either way run.seen_at gives, per cell, when the camera (2.5 m) first saw it."""
     rng = np.random.default_rng(seed)
     from scipy.ndimage import binary_dilation
     body = binary_dilation(g, iterations=int(0.25 / RES))     # the dog's body (0.25 m radius) cannot enter walls
-    pose, cov, bumps = start.copy(), Coverage(), 0
+    pose, cov, bumps = start.copy(), Coverage(look=look), 0
+    seen_at = np.full(g.shape, np.inf)
     est = start.copy()                                          # what scan matching would report
     prev, check_t, noise = (0.0, 0.0, 0.0), 0.0, 0.0
     goal_yaw, free, clock, nothing_new, path, t = pose[2], 0.0, GoalClock(), 0, [start[:2].copy()], 0.0  # picks at once
@@ -173,6 +175,8 @@ def run(g, start, sim_time, open_only=False, speed=0.4, max_w=0.5, stop_at=0.75,
         moved = np.array([math.cos(pose[2]), math.sin(pose[2])]) @ (nxt[:2] - pose[:2])   # body-frame forward step
         est += (ce * moved, se_ * moved, turn)
         est += (*(rng.normal(0, drift * step + 1e-9, 2)), rng.normal(0, drift * (step + 0.2 * abs(turn)) + 1e-9))
+        c = view_cone(g, (int(pose[0] / RES), int(pose[1] / RES)), pose[2], 2.5 / RES)
+        seen_at[c[:, 0], c[:, 1]] = np.minimum(seen_at[c[:, 0], c[:, 1]], t)
         pose = nxt
         path.append(pose[:2].copy())
         t += dt
@@ -183,7 +187,7 @@ def run(g, start, sim_time, open_only=False, speed=0.4, max_w=0.5, stop_at=0.75,
     for x, y in path[::5]:
         i, j = int(x / RES), int(y / RES)
         walked[max(0, i - r):i + r + 1, max(0, j - r):j + r + 1] = True     # square reach, same for both rules
-    run.bumps = bumps
+    run.bumps, run.seen_at, run.cov = bumps, seen_at, cov
     return float((walked & standable).sum()) / standable.sum(), t, np.array(path)
 
 

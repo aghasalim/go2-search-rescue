@@ -49,12 +49,26 @@ ROUTE_FREE = 0.85  # m free on a planned route is enough to walk (the guard stop
 GUARD_HALF = math.radians(35)   # half-width of the safety guard's look-ahead (Robot.obstacle); pick with the same
 
 
-class Coverage:
-    """World grid: free floor seen by the LiDAR, walls, and floor the dog has walked near (within `reach` m)."""
+def view_cone(blocked, ij, yaw, cells, fov=math.radians(45)):
+    """Grid cells the camera sees from cell ij facing yaw: rays within +-fov out to `cells`, each stopping at the
+    first blocked cell. (N, 2) int array."""
+    a = yaw + np.linspace(-fov, fov, int(2 * fov / math.radians(2)) + 1)
+    d = np.arange(0.5, cells, 0.5)
+    pts = (np.asarray(ij, float)[None, None, :] + 0.5 + d[None, :, None] * np.stack([np.cos(a), np.sin(a)], 1)[:, None, :])
+    ii = np.clip(pts.astype(int), 0, np.array(blocked.shape) - 1)
+    hit = blocked[ii[..., 0], ii[..., 1]]
+    keep = np.cumsum(hit, axis=1) == 0                     # up to (not including) the first wall on each ray
+    return ii[keep]
 
-    def __init__(self, size=40.0, res=0.1, reach=0.7):
-        self.res, self.n, self.reach = res, int(size / res), reach
-        self.free, self.wall, self.visited = (np.zeros((self.n, self.n), bool) for _ in range(3))
+
+class Coverage:
+    """World grid: free floor seen by the LiDAR, walls, and floor the dog has walked near (within `reach` m).
+    look > 0 (search mode): floor the camera has looked at (view_cone, up to `look` m) also counts as visited,
+    so the dog routes to floor it has not seen yet instead of walking past every spot."""
+
+    def __init__(self, size=40.0, res=0.1, reach=0.7, look=0.0):
+        self.res, self.n, self.reach, self.look = res, int(size / res), reach, look
+        self.free, self.wall, self.visited, self.walked = (np.zeros((self.n, self.n), bool) for _ in range(4))
         self.route_from = None              # pose of the last route pick, to notice when a route goes nowhere
 
     def cell(self, xy):
@@ -79,6 +93,11 @@ class Coverage:
         i0, j0 = max(0, i - r), max(0, j - r)
         sub = self.visited[i0:i + r + 1, j0:j + r + 1]
         sub |= disk[i0 - (i - r):i0 - (i - r) + sub.shape[0], j0 - (j - r):j0 - (j - r) + sub.shape[1]]
+        self.walked[i0:i + r + 1, j0:j + r + 1] |= disk[i0 - (i - r):i0 - (i - r) + sub.shape[0],
+                                                        j0 - (j - r):j0 - (j - r) + sub.shape[1]]
+        if self.look > 0:
+            c = view_cone(self.wall | ~self.free, (i, j), pose[2], self.look / self.res)   # not into unmapped floor
+            self.visited[c[:, 0], c[:, 1]] = True
 
     def new_floor(self, pose, heading, dist, width=0.8):
         """Free, not yet visited cells in a `width` m lane from the robot along `heading` (robot frame) for `dist` m."""
@@ -105,6 +124,9 @@ class Coverage:
         wall = self.wall[i0:i1, j0:j1]
         goal = (self.free[i0:i1, j0:j1] & ~binary_dilation(wall, iterations=int(goal_clearance / self.res))
                 & ~self.visited[i0:i1, j0:j1])
+        if self.look > 0 and goal.sum() < min_left:    # everything looked at: walk near the rest, as without look
+            goal = (self.free[i0:i1, j0:j1] & ~binary_dilation(wall, iterations=int(goal_clearance / self.res))
+                    & ~self.walked[i0:i1, j0:j1])
         left = int(goal.sum())
         if left < min_left:
             return None, left, None
@@ -385,6 +407,8 @@ async def main():
     ap.add_argument("--find", metavar="YOLO_PT", help="search and rescue: explore until a lying person is seen, then go to them")
     ap.add_argument("--posture", metavar="CLS_PT", help="find: lying/sitting/standing classifier (default: wider than tall)")
     ap.add_argument("--conf", type=float, default=0.3, help="find: detector confidence threshold")
+    ap.add_argument("--look", type=float, default=1.5, help="find: floor the camera saw up to this far counts as searched"
+                    " (sim, 40 hidden people x 7 rooms: 91%% seen, 90%% of them by 132 s; walking near all: 89%%, 216 s)")
     ap.add_argument("--stop-area", type=float, default=0.4, help="find: stop when the person's box covers this much of the image")
     ap.add_argument("--look-first", type=float, default=16.0, help="find: turn on the spot this long (s) before exploring")
     a = ap.parse_args()
@@ -398,7 +422,7 @@ async def main():
         rx = asyncio.create_task(bot.receive())
         pose, path, points = np.zeros(3), [(0.0, 0.0)], []
         prev_pts, prev_scan, prev_odom, goal, goal_t, zeros, n = None, None, None, None, 0.0, 0, 0
-        cov, nothing_new, prev, clock = Coverage(), 0, ZERO, GoalClock()
+        cov, nothing_new, prev, clock = Coverage(look=a.look if a.find else 0.0), 0, ZERO, GoalClock()
         vla = VlaExplorer(a.policy) if a.policy else None
         finder = PersonSearch(a.find, a.posture, a.conf, a.stop_area, min(a.speed, 0.3)) if a.find else None
         t_start, log, look_yaw, turned = time.monotonic(), None, None, 0.0
