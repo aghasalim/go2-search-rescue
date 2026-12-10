@@ -1,0 +1,35 @@
+digraph tf {
+  node [shape=box, fontname="Helvetica"];
+  "go2_01/FL_calf" -> "go2_01/FL_calflower" [label="static"];
+  "go2_01/FL_calf" -> "go2_01/FL_foot" [label="static"];
+  "go2_01/FL_calflower" -> "go2_01/FL_calflower1" [label="static"];
+  "go2_01/FL_hip" -> "go2_01/FL_thigh" [label="dynamic"];
+  "go2_01/FL_thigh" -> "go2_01/FL_calf" [label="dynamic"];
+  "go2_01/FR_calf" -> "go2_01/FR_calflower" [label="static"];
+  "go2_01/FR_calf" -> "go2_01/FR_foot" [label="static"];
+  "go2_01/FR_calflower" -> "go2_01/FR_calflower1" [label="static"];
+  "go2_01/FR_hip" -> "go2_01/FR_thigh" [label="dynamic"];
+  "go2_01/FR_thigh" -> "go2_01/FR_calf" [label="dynamic"];
+  "go2_01/Head_upper" -> "go2_01/Head_lower" [label="static"];
+  "go2_01/Head_upper" -> "go2_01/front_camera" [label="static"];
+  "go2_01/RL_calf" -> "go2_01/RL_calflower" [label="static"];
+  "go2_01/RL_calf" -> "go2_01/RL_foot" [label="static"];
+  "go2_01/RL_calflower" -> "go2_01/RL_calflower1" [label="static"];
+  "go2_01/RL_hip" -> "go2_01/RL_thigh" [label="dynamic"];
+  "go2_01/RL_thigh" -> "go2_01/RL_calf" [label="dynamic"];
+  "go2_01/RR_calf" -> "go2_01/RR_calflower" [label="static"];
+  "go2_01/RR_calf" -> "go2_01/RR_foot" [label="static"];
+  "go2_01/RR_calflower" -> "go2_01/RR_calflower1" [label="static"];
+  "go2_01/RR_hip" -> "go2_01/RR_thigh" [label="dynamic"];
+  "go2_01/RR_thigh" -> "go2_01/RR_calf" [label="dynamic"];
+  "go2_01/base_link" -> "go2_01/FL_hip" [label="dynamic"];
+  "go2_01/base_link" -> "go2_01/FR_hip" [label="dynamic"];
+  "go2_01/base_link" -> "go2_01/Head_upper" [label="static"];
+  "go2_01/base_link" -> "go2_01/RL_hip" [label="dynamic"];
+  "go2_01/base_link" -> "go2_01/RR_hip" [label="dynamic"];
+  "go2_01/base_link" -> "go2_01/base_footprint" [label="static"];
+  "go2_01/base_link" -> "go2_01/imu" [label="static"];
+  "go2_01/base_link" -> "go2_01/radar" [label="static"];
+  "go2_01/map" -> "go2_01/odom" [label="static"];
+  "go2_01/odom" -> "go2_01/base_link" [label="dynamic"];
+}

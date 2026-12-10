@@ -1,0 +1,36 @@
+// The TF tree of tf.dot (recorded from the real Go2) with a plain description per frame.
+// The 4 legs are the same, so only one is drawn. Render: dot -Tpng tf_explained.dot -o tf_explained.png
+digraph tf_explained {
+  rankdir=TB; nodesep=0.35; ranksep=0.55;
+  label=<<b>TF tree of the Go2 (go2_01), read from the top: where is each part of the dog?</b><br/><font color="#c0392b">red arrow = this position changes while the dog moves</font>   <font color="#555555">grey dashed arrow = fixed, never changes</font>>;
+  labelloc=t; fontname="Helvetica"; fontsize=15;
+  node [shape=box, style="rounded,filled", fillcolor="#f4f6f8", color="#8a94a0", fontname="Helvetica", fontsize=12, margin="0.18,0.10"];
+  edge [fontname="Helvetica", fontsize=11];
+
+  map   [fillcolor="#e8f1fb", label=<<b>map</b><br/><font color="#444444">the room: fixed point the map is drawn from</font>>];
+  odom  [fillcolor="#e8f1fb", label=<<b>odom</b><br/><font color="#444444">where the dog stood when it was switched on</font>>];
+  base  [fillcolor="#fdeeda", label=<<b>base_link</b><br/><font color="#444444">the centre of the dog's body<br/>every sensor and leg is measured from here</font>>];
+  foot  [label=<<b>base_footprint</b><br/><font color="#444444">the body centre,<br/>projected on the floor</font>>];
+  radar [fillcolor="#e9f7ec", label=<<b>radar</b><br/><font color="#444444">the LiDAR<br/>(sees walls and obstacles)</font>>];
+  imu   [fillcolor="#e9f7ec", label=<<b>imu</b><br/><font color="#444444">tilt and rotation sensor</font>>];
+  head  [label=<<b>Head_upper</b><br/><font color="#444444">the head</font>>];
+  cam   [fillcolor="#e9f7ec", label=<<b>front_camera</b><br/><font color="#444444">the camera<br/>(sees the person)</font>>];
+  hip   [label=<<b>FL_hip</b><br/><font color="#444444">hip joint</font>>];
+  thigh [label=<<b>FL_thigh</b><br/><font color="#444444">upper leg</font>>];
+  calf  [label=<<b>FL_calf</b><br/><font color="#444444">lower leg</font>>];
+  ffoot [label=<<b>FL_foot</b><br/><font color="#444444">the foot</font>>];
+  legs  [shape=note, fillcolor="#fffbe6", color="#c9b458", label=<one leg drawn: <b>FL</b> = front left<br/>the same chain exists for<br/><b>FR, RL, RR</b> (4 legs, 12 joints)>];
+
+  map  -> odom  [style=dashed, color="#777777", fontcolor="#555555", label="  fixed on the dog\n  (SLAM would correct drift here)"];
+  odom -> base  [color="#c0392b", fontcolor="#c0392b", penwidth=2.2, label="  MOVES, 18.8 times a second\n  the dog's own odometry:\n  how far it walked and turned"];
+  base -> foot  [style=dashed, color="#777777", fontcolor="#555555", label="fixed"];
+  base -> radar [style=dashed, color="#777777", fontcolor="#555555", label="fixed"];
+  base -> imu   [style=dashed, color="#777777", fontcolor="#555555", label="fixed"];
+  base -> head  [style=dashed, color="#777777", fontcolor="#555555", label="fixed"];
+  head -> cam   [style=dashed, color="#777777", fontcolor="#555555", label="fixed"];
+  base -> hip   [color="#c0392b", fontcolor="#c0392b", penwidth=1.6, label="moves, 12.5 /s"];
+  hip  -> thigh [color="#c0392b", fontcolor="#c0392b", penwidth=1.6, label="moves, 12.5 /s"];
+  thigh -> calf [color="#c0392b", fontcolor="#c0392b", penwidth=1.6, label="moves, 12.5 /s"];
+  calf -> ffoot [style=dashed, color="#777777", fontcolor="#555555", label="fixed"];
+  hip -> legs [style=invis]; { rank=same; hip; legs; }
+}

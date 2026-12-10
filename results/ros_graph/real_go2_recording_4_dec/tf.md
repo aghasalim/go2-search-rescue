@@ -1,0 +1,34 @@
+| Parent | Child | Kind | Rate (Hz) |
+|---|---|---|---|
+| `go2_01/FL_calf` | `go2_01/FL_calflower` | static | - |
+| `go2_01/FL_calf` | `go2_01/FL_foot` | static | - |
+| `go2_01/FL_calflower` | `go2_01/FL_calflower1` | static | - |
+| `go2_01/FL_hip` | `go2_01/FL_thigh` | dynamic | 12.5 |
+| `go2_01/FL_thigh` | `go2_01/FL_calf` | dynamic | 12.5 |
+| `go2_01/FR_calf` | `go2_01/FR_calflower` | static | - |
+| `go2_01/FR_calf` | `go2_01/FR_foot` | static | - |
+| `go2_01/FR_calflower` | `go2_01/FR_calflower1` | static | - |
+| `go2_01/FR_hip` | `go2_01/FR_thigh` | dynamic | 12.5 |
+| `go2_01/FR_thigh` | `go2_01/FR_calf` | dynamic | 12.5 |
+| `go2_01/Head_upper` | `go2_01/Head_lower` | static | - |
+| `go2_01/Head_upper` | `go2_01/front_camera` | static | - |
+| `go2_01/RL_calf` | `go2_01/RL_calflower` | static | - |
+| `go2_01/RL_calf` | `go2_01/RL_foot` | static | - |
+| `go2_01/RL_calflower` | `go2_01/RL_calflower1` | static | - |
+| `go2_01/RL_hip` | `go2_01/RL_thigh` | dynamic | 12.5 |
+| `go2_01/RL_thigh` | `go2_01/RL_calf` | dynamic | 12.5 |
+| `go2_01/RR_calf` | `go2_01/RR_calflower` | static | - |
+| `go2_01/RR_calf` | `go2_01/RR_foot` | static | - |
+| `go2_01/RR_calflower` | `go2_01/RR_calflower1` | static | - |
+| `go2_01/RR_hip` | `go2_01/RR_thigh` | dynamic | 12.5 |
+| `go2_01/RR_thigh` | `go2_01/RR_calf` | dynamic | 12.5 |
+| `go2_01/base_link` | `go2_01/FL_hip` | dynamic | 12.5 |
+| `go2_01/base_link` | `go2_01/FR_hip` | dynamic | 12.5 |
+| `go2_01/base_link` | `go2_01/Head_upper` | static | - |
+| `go2_01/base_link` | `go2_01/RL_hip` | dynamic | 12.5 |
+| `go2_01/base_link` | `go2_01/RR_hip` | dynamic | 12.5 |
+| `go2_01/base_link` | `go2_01/base_footprint` | static | - |
+| `go2_01/base_link` | `go2_01/imu` | static | - |
+| `go2_01/base_link` | `go2_01/radar` | static | - |
+| `go2_01/map` | `go2_01/odom` | static | - |
+| `go2_01/odom` | `go2_01/base_link` | dynamic | 18.8 |
