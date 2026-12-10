@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#111111">
+<title>Go2 controller</title>
+<style>
+:root { --bg:#111; --panel:#1c1c1e; --line:#333; --text:#eee; --dim:#9a9a9f; --ok:#2ecc71; --bad:#e74c3c; --warn:#f39c12; }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:15px/1.3 system-ui,-apple-system,sans-serif;
+  user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; overflow:hidden; overscroll-behavior:none; touch-action:none; }
+body { display:flex; flex-direction:column; height:100dvh;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+header { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; padding:6px 10px; background:var(--panel); border-bottom:1px solid var(--line); }
+.dot { width:12px; height:12px; border-radius:50%; background:var(--bad); display:inline-block; }
+.dot.on { background:var(--ok); }
+#mode { font-weight:800; padding:2px 8px; border-radius:6px; background:#444; }
+#mode.live { background:var(--ok); color:#000; }
+#mode.stopped { background:var(--bad); color:#fff; }
+.dim { color:var(--dim); }
+header label { display:flex; align-items:center; gap:6px; color:var(--dim); margin-left:auto; }
+input[type=range] { width:min(30vw,180px); }
+
+main { flex:1; min-height:0; display:grid; gap:8px; padding:8px;
+  grid-template-columns:auto minmax(0,1fr) auto; grid-template-rows:minmax(0,1fr) auto auto;
+  grid-template-areas:"sl views sr" "sl btns sr" "sl stop sr"; }
+#views { grid-area:views; display:grid; grid-template-columns:1fr 1fr; gap:8px; min-height:0; }
+.view { position:relative; background:#000; border:1px solid var(--line); border-radius:10px; overflow:hidden; min-height:0; }
+.view img, .view canvas { width:100%; height:100%; object-fit:contain; display:block; }
+.tag { position:absolute; left:8px; top:5px; font-size:12px; color:var(--dim); text-shadow:0 0 3px #000; }
+#near { position:absolute; right:8px; top:5px; font-size:13px; font-weight:700; text-shadow:0 0 3px #000; }
+
+#btns { grid-area:btns; display:flex; flex-wrap:wrap; gap:8px; justify-content:center; }
+button { font:inherit; font-weight:600; color:var(--text); background:#2c2c2e; border:1px solid #444; border-radius:10px;
+  padding:10px 14px; min-height:48px; touch-action:manipulation; }
+button:active { background:#3a3a3c; }
+.danger { border-color:var(--bad); color:#ffb3ab; position:relative; overflow:hidden; }
+.danger i { position:absolute; inset:0; background:var(--bad); opacity:.5; transform:scaleX(0); transform-origin:left; pointer-events:none; }
+.danger.holding i { transform:scaleX(1); transition:transform 1s linear; }
+#stopbar { grid-area:stop; display:flex; gap:8px; }
+#stop { flex:2; min-height:72px; font-size:30px; font-weight:900; letter-spacing:.12em; color:#fff; background:var(--bad); border:none; }
+#stop:active { background:#ff6b5b; }
+#resume { flex:1; min-height:72px; font-size:18px; color:#000; background:var(--ok); border:none; }
+
+.stick { align-self:end; justify-self:center; width:min(26vw,240px); aspect-ratio:1; border-radius:50%; position:relative;
+  background:radial-gradient(#2a2a2c,#18181a); border:2px solid #444; touch-action:none; }
+.stick.h { border-radius:999px; aspect-ratio:auto; height:min(12vw,110px); align-self:end; }
+#sl { grid-area:sl; } #sr { grid-area:sr; }
+.stick span { position:absolute; top:8px; width:100%; text-align:center; color:var(--dim); font-size:13px; pointer-events:none; }
+.knob { position:absolute; left:50%; top:50%; width:min(10vw,90px); aspect-ratio:1; transform:translate(-50%,-50%);
+  border-radius:50%; background:#555; border:2px solid #777; pointer-events:none; }
+.stick.active .knob { background:var(--ok); border-color:#fff; }
+body.stopped .stick { opacity:.35; }
+
+@media (orientation:landscape) and (min-height:600px) {   /* tablet: camera big on top, lidar below */
+  #views { grid-template-columns:1fr; grid-template-rows:1.4fr 1fr; }
+}
+@media (orientation:portrait) {
+  main { grid-template-columns:1fr 1fr; grid-template-rows:minmax(0,1fr) auto auto auto;
+    grid-template-areas:"views views" "btns btns" "stop stop" "sl sr"; }
+  #views { grid-template-columns:1fr; grid-template-rows:1fr 1fr; }
+  .stick { width:min(42vw,220px); }
+  .stick.h { height:min(20vw,100px); align-self:center; }
+  .knob { width:min(16vw,80px); }
+  button { padding:8px 10px; font-size:14px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="conn"></span><span id="connt" class="dim">connecting...</span>
+  <span id="mode">?</span>
+  <span id="robot" class="dim"></span>
+  <label>max speed <input id="speed" type="range" min="0.1" max="1" step="0.05" value="0.4"><output id="speedv">0.40 m/s</output></label>
+</header>
+<main>
+  <section id="views">
+    <div class="view"><img id="cam" alt=""><span class="tag">camera</span></div>
+    <div class="view"><canvas id="lidar"></canvas><span class="tag">lidar, top view, rings 1 m</span><span id="near"></span></div>
+  </section>
+  <div class="stick" id="sl"><span>move / strafe</span><div class="knob"></div></div>
+  <div class="stick h" id="sr"><span>turn</span><div class="knob"></div></div>
+  <section id="btns">
+    <button data-act="stand_up">Stand up</button>
+    <button data-act="lie_down">Lie down</button>
+    <button data-act="recovery">Get up after fall</button>
+    <button data-act="sit">Sit</button>
+    <button data-act="hello">Hello</button>
+    <button id="damp" class="danger"><i></i>Hold 1 s: motors off</button>
+  </section>
+  <div id="stopbar">
+    <button id="stop">STOP</button>
+    <button id="resume" hidden>Resume driving</button>
+  </div>
+</main>
+<script>
+// Skeleton UI. Talks to server.py: POST /cmd {vx,vy,wz} at 10 Hz while a stick is held, POST /action {name},
+// GET /state, GET /lidar, GET /camera.mjpg. Robot frame: vx forward, vy left (m/s), wz counter-clockwise (rad/s).
+const TURN = 1.0;      // rad/s at full right-stick deflection
+const DEAD = 0.08;     // stick dead zone (fraction of full deflection)
+const RANGE = 5;       // lidar view: metres from robot to the nearest canvas edge
+const $ = s => document.querySelector(s);
+const T = new URLSearchParams(location.search).get('t') || '';
+const url = p => T ? p + (p.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(T) : p;
+const timeout = () => AbortSignal.timeout ? AbortSignal.timeout(1500) : undefined;
+
+let linkOk = false;
+function setConn(ok) {
+  if (ok && !linkOk) cam.src = url('/camera.mjpg?' + Date.now());   // reconnect the video after a drop
+  linkOk = ok;
+  $('#conn').classList.toggle('on', ok);
+  $('#connt').textContent = ok ? 'connected' : 'NO LINK';
+}
+function setStopped(s) {
+  const m = $('#mode');
+  m.textContent = s ? 'STOPPED' : 'LIVE';
+  m.className = s ? 'stopped' : 'live';
+  $('#resume').hidden = !s;
+  document.body.classList.toggle('stopped', s);
+}
+async function post(path, body) {
+  try {
+    const r = await fetch(url(path), {method:'POST', headers:{'Content-Type':'application/json'},
+                                      body:JSON.stringify(body), signal:timeout()});
+    const j = await r.json();
+    if ('stopped' in j) setStopped(j.stopped);
+    return j;
+  } catch (e) { setConn(false); }
+}
+
+// Sticks: Pointer Events, each stick follows its own finger, so both thumbs work at once.
+function makeStick(el, horizontal) {
+  const knob = el.querySelector('.knob'), v = {x:0, y:0};
+  let id = null;
+  const show = (dx, dy) => knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  const set = e => {
+    const r = el.getBoundingClientRect(), rx = r.width / 2, ry = horizontal ? 1 : r.height / 2;
+    let dx = e.clientX - r.left - rx, dy = horizontal ? 0 : e.clientY - r.top - ry;
+    const d = Math.hypot(dx / rx, dy / ry);
+    if (d > 1) { dx /= d; dy /= d; }
+    v.x = dx / rx; v.y = dy / ry;
+    show(dx, dy);
+  };
+  v.reset = () => { id = null; v.x = v.y = 0; show(0, 0); el.classList.remove('active'); };
+  el.addEventListener('pointerdown', e => {
+    if (id !== null) return;
+    id = e.pointerId; el.setPointerCapture(id); el.classList.add('active'); set(e);
+  });
+  el.addEventListener('pointermove', e => { if (e.pointerId === id) set(e); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'])
+    el.addEventListener(ev, e => { if (e.pointerId === id) v.reset(); });
+  return v;
+}
+const L = makeStick($('#sl'), false), R = makeStick($('#sr'), true);
+const dz = a => Math.abs(a) < DEAD ? 0 : a;
+
+// Drive loop: send while a stick is held (the server stops the robot 0.5 s after the last command), one zero on release.
+let wasMoving = false;
+setInterval(() => {
+  const s = +$('#speed').value;
+  const cmd = {vx: -dz(L.y) * s, vy: -dz(L.x) * s, wz: -dz(R.x) * TURN};
+  const moving = !!(cmd.vx || cmd.vy || cmd.wz);
+  if (moving || wasMoving) post('/cmd', cmd);
+  wasMoving = moving;
+}, 100);
+
+function stopNow() { L.reset(); R.reset(); post('/action', {name:'stop'}); }
+$('#stop').addEventListener('pointerdown', stopNow);
+addEventListener('keydown', e => { if (e.code === 'Space' || e.key === 'Escape') { e.preventDefault(); stopNow(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { L.reset(); R.reset(); } });
+$('#resume').addEventListener('click', () => post('/action', {name:'resume'}));
+document.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => post('/action', {name:b.dataset.act})));
+$('#speed').addEventListener('input', e => $('#speedv').textContent = (+e.target.value).toFixed(2) + ' m/s');
+
+// Motors off drops a standing robot, so it needs a 1 s hold.
+const damp = $('#damp');
+let holdT;
+damp.addEventListener('pointerdown', () => {
+  damp.classList.add('holding');
+  holdT = setTimeout(() => { damp.classList.remove('holding'); L.reset(); R.reset(); post('/action', {name:'damp'}); }, 1000);
+});
+for (const ev of ['pointerup', 'pointerleave', 'pointercancel'])
+  damp.addEventListener(ev, () => { clearTimeout(holdT); damp.classList.remove('holding'); });
+
+async function pollState() {
+  try {
+    const j = await (await fetch(url('/state'), {signal:timeout()})).json();
+    setConn(true); setStopped(j.stopped);
+    const r = j.robot;
+    $('#robot').textContent = `robot: ${r.link} | ${r.posture}` + (r.battery == null ? '' : ` | battery ${r.battery}%`);
+  } catch (e) { setConn(false); }
+  setTimeout(pollState, 500);
+}
+
+const cam = $('#cam');
+cam.onerror = () => setTimeout(() => cam.src = url('/camera.mjpg?' + Date.now()), 2000);
+
+const cv = $('#lidar'), cx = cv.getContext('2d');
+async function pollLidar() {
+  try { drawLidar((await (await fetch(url('/lidar'), {signal:timeout()})).json()).points); } catch (e) {}
+  setTimeout(pollLidar, 200);
+}
+function drawLidar(pts) {
+  const dpr = devicePixelRatio || 1, w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const k = Math.min(w, h) / 2 / RANGE, ox = w / 2, oy = h / 2;   // px per metre; robot at the centre, forward = up
+  cx.clearRect(0, 0, w, h);
+  cx.strokeStyle = '#2a2a2a'; cx.lineWidth = dpr;
+  for (let m = 1; m <= RANGE; m++) { cx.beginPath(); cx.arc(ox, oy, m * k, 0, 2 * Math.PI); cx.stroke(); }
+  let near = Infinity;
+  for (const [x, y] of pts) {
+    const d = Math.hypot(x, y);
+    near = Math.min(near, d);
+    cx.fillStyle = d < 0.5 ? '#e74c3c' : d < 1 ? '#f39c12' : '#4fc3f7';
+    cx.fillRect(ox - y * k - dpr, oy - x * k - dpr, 2 * dpr, 2 * dpr);
+  }
+  cx.strokeStyle = '#2ecc71'; cx.lineWidth = 2 * dpr;                  // Go2 body to scale, 0.70 x 0.31 m
+  cx.strokeRect(ox - 0.155 * k, oy - 0.35 * k, 0.31 * k, 0.70 * k);
+  cx.beginPath(); cx.moveTo(ox, oy); cx.lineTo(ox, oy - 0.6 * k); cx.stroke();
+  const n = $('#near');
+  n.textContent = isFinite(near) ? `nearest ${near.toFixed(2)} m` : '';
+  n.style.color = near < 0.5 ? '#e74c3c' : near < 1 ? '#f39c12' : '#9a9a9f';
+}
+
+pollState(); pollLidar();
+</script>
+</body>
+</html>
