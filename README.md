@@ -114,3 +114,14 @@ The lecturers asked us to follow this framework and to be honest about the two-w
 7. **Measure** — over **at least 20 trials per condition** (the original proposal said 10; this is updated): task success, Hz, p99 latency, smoothness, energy per episode, plus hardware, power mode, precision and software versions. Report honest numbers against our targets, how far we are, and what we would change with more time.
 
 Model latency, frequency and memory can be measured on the server or in simulation; robot-in-the-loop numbers will be labelled separately.
+
+## License
+
+Our own code and documentation: [MIT](LICENSE).
+
+Not covered by the MIT license:
+
+- The YOLO11 person-detector weights in this repository (the stock `yolo11n-pose.pt` and the ones fine-tuned from it,
+  `*.pt`) come from [Ultralytics YOLO11](https://github.com/ultralytics/ultralytics) and are under Ultralytics'
+  AGPL-3.0 license.
+- [SmolVLA and LeRobot](https://github.com/huggingface/lerobot) (Hugging Face) are Apache-2.0.
