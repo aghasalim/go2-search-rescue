@@ -11,11 +11,13 @@ Dry run by default (maps while someone drives with the remote); --drive lets it 
 
   python scripts/explore_map.py --drive                     # -> map_<time>.png + .npz in the current folder
   python scripts/explore_map.py --drive --record runs/      # also saves camera + map image + command (VLA data)
-  python scripts/explore_map.py --drive --find yolo11n.pt --posture posture_go2prop.pt   # search and rescue
+  python scripts/explore_map.py --drive --find models/smoke_y11/smoke_y11.pt --conf 0.25   # search and rescue (Pawel's pose model;
+  #   on run_1210_144012 it saw the lying person 9 s sooner than yolo11n + --posture posture_go2prop.pt, at 11 vs 23 ms)
 """
 import argparse
 import asyncio
 import collections
+import json
 import math
 import os
 import sys
@@ -27,7 +29,7 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, os.path.dirname(__file__))
 from mcap_to_lerobot import icp2d, scan_points  # noqa: E402
-from vla_foxglove import H, W, ZERO, Robot, approach_cmd, guard, is_lying, sector_min  # noqa: E402
+from vla_foxglove import H, W, ZERO, Robot, above_floor, approach_cmd, guard, is_lying, sector_min  # noqa: E402
 
 
 def open_heading(s, prefer=0.25, half=math.radians(20), cap=3.0):
@@ -158,7 +160,7 @@ class Coverage:
 
 
 class PersonSearch:
-    """Search and rescue: the detector runs on every camera frame while the dog explores. A lying person seen in
+    """Search and rescue: the detector (yolo11n + posture classifier, or a pose model like smoke_y11 alone) runs on every camera frame while the dog explores. A lying person seen in
     `confirm` frames in a row takes over the steering (turn to them, walk, slow down near them) until their box
     covers `stop_area` of the image (about 1 m away), then the dog stops: found. Lost for `lost_after` s: explore on."""
 
@@ -170,12 +172,20 @@ class PersonSearch:
             from ultralytics import YOLO
             self.yolo, self.clf = YOLO(yolo_pt), (YOLO(posture_pt) if posture_pt else None)
             self.dev = "mps" if torch.backends.mps.is_available() else "cpu"
+            self.pose = None
+            if self.yolo.task == "pose" and not posture_pt:     # Pawel's smoke_y11: posture from the 17 keypoints
+                sys.path.insert(0, os.path.dirname(os.path.abspath(yolo_pt)))
+                from yolo_posture import classify_posture  # noqa: E402  (next to the .pt, with posture_clf.npz)
+                self.pose = classify_posture
 
     def lying_people(self, frame):
         """Normalised boxes (x1, y1, x2, y2) of people the posture classifier calls lying
         (without a classifier: wider than tall in pixels)."""
         r = self.yolo(frame[:, :, ::-1], classes=[0], conf=self.conf, verbose=False, device=self.dev)[0]
         boxes = [tuple(b) for b in r.boxes.xyxyn.tolist()]
+        if self.pose:
+            return [b for b, px, kp in zip(boxes, r.boxes.xyxy.cpu().numpy(), r.keypoints.data.cpu().numpy())
+                    if not above_floor(b) and self.pose(px, kp, r.orig_shape) == "lying"]
         if self.clf:
             return [b for b in boxes if is_lying(self.clf, frame, b)]
         return [b for b in boxes if (b[2] - b[0]) * W > (b[3] - b[1]) * H]
@@ -296,11 +306,14 @@ class VlaExplorer:
     def __init__(self, path, replan=10, steps=10):
         from vla_foxglove import load
         self.policy, self.pre, self.post, _ = load(path, replan, steps)
+        cfg = os.path.join(path, "distill_config.json")
+        self.zero_state = os.path.exists(cfg) and json.load(open(cfg)).get("zero_state", False)
 
     def __call__(self, ego, prev):
         import torch
         x = self.pre({"observation.images.camera1": torch.from_numpy(ego).permute(2, 0, 1).float() / 255.0,
-                      "observation.state": torch.tensor(prev, dtype=torch.float32), "task": EXPLORE_TASK})
+                      "observation.state": torch.tensor((0.0, 0.0, 0.0) if self.zero_state else prev, dtype=torch.float32),
+                      "task": EXPLORE_TASK})
         with torch.inference_mode():
             a = self.post(self.policy.select_action(x))
         return tuple(float(v) for v in a.float().cpu().numpy().reshape(-1)[:3])

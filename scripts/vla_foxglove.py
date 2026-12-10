@@ -131,12 +131,16 @@ def infer(policy, post, x):
         return post(policy.select_action(x))
 
 
-def is_lying(clf, frame, b, min_conf=0.6, far_area=0.15, far_top=0.3):
-    """Crop the normalised box (+10% margin) out of the RGB frame and ask the posture classifier.
-    A far (small) box must also start below `far_top` of the image: the camera is ~35 cm up, so a person lying
-    on the floor further away is below the horizon; a jacket on a chair or a standing person reaches the top
+def above_floor(b, far_area=0.15, far_top=0.3):
+    """A far (small) box that reaches the top of the image cannot be someone lying on the floor: the camera is
+    ~35 cm up, so they show below the horizon. A jacket on a chair or a standing person does reach the top
     (run_1210_144012: such boxes scored lying 0.83 in 6 frames in a row; the real person's far boxes start at 0.43)."""
-    if (b[2] - b[0]) * (b[3] - b[1]) < far_area and b[1] < far_top:
+    return (b[2] - b[0]) * (b[3] - b[1]) < far_area and b[1] < far_top
+
+
+def is_lying(clf, frame, b, min_conf=0.6):
+    """Crop the normalised box (+10% margin) out of the RGB frame and ask the posture classifier."""
+    if above_floor(b):
         return False
     h, w = frame.shape[:2]
     bw, bh = b[2] - b[0], b[3] - b[1]

@@ -53,6 +53,8 @@ def main():
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--alpha", type=float, default=0.5, help="weight of the teacher target (1 - alpha: label)")
     ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--zero-state", action="store_true",
+                    help="train without the previous command (it learned to copy it and got stuck turning)")
     a = ap.parse_args()
     torch.manual_seed(0)
 
@@ -88,6 +90,8 @@ def main():
         step, t0, run = 0, time.time(), {"teacher": 0.0, "label": 0.0}
         while step < a.steps:
             for raw in dl:
+                if a.zero_state:
+                    raw["observation.state"] = torch.zeros_like(raw["observation.state"])
                 batch = pre(raw)
                 with torch.autocast("cuda", dtype=torch.bfloat16):
                     loss = 0.0
