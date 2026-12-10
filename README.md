@@ -24,6 +24,10 @@ Out of scope: real disaster conditions, outdoor use, medical triage, and any lea
 
 ## Dashboard
 
+![The dashboard: camera view of the Go2 on the left, LiDAR map with the people found and the path to them on the right, stop button below](docs/dashboard.png)
+
+*The dashboard in the lab (10 December 2026): live camera, the LiDAR map with the searched floor in green, the people found and the path to the one lying down.*
+
 Anyone in the team can open the newest dashboard after a `git pull`, on macOS, Linux or Windows (in WSL). It only needs Docker:
 
 ```bash
