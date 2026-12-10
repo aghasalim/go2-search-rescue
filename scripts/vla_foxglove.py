@@ -38,8 +38,8 @@ def twist_cdr(vx, vy, wz):
 
 
 class Robot:
-    def __init__(self, ws, ns):
-        self.ws, self.ns = ws, ns
+    def __init__(self, ws, ns, turn_sign=1.0):
+        self.ws, self.ns, self.turn_sign = ws, ns, turn_sign   # -1 only for a dog that turns right on +wz
         self.codec = av.CodecContext.create("h264", "r")
         self.frame = self.scan = self.odom = None      # odom: (x, y, yaw) from the dog's own legs + IMU
         self.frame_t = self.scan_t = 0.0
@@ -95,7 +95,7 @@ class Robot:
                           math.radians(35), s.range_min, s.range_max)
 
     async def send(self, a):
-        await self.ws.send(b"\x01" + struct.pack("<I", 1) + twist_cdr(*a))
+        await self.ws.send(b"\x01" + struct.pack("<I", 1) + twist_cdr(a[0], a[1], self.turn_sign * a[2]))
 
 
 def approach_cmd(boxes, stop_area, v=0.3, k_turn=1.5):
@@ -131,8 +131,13 @@ def infer(policy, post, x):
         return post(policy.select_action(x))
 
 
-def is_lying(clf, frame, b, min_conf=0.6):
-    """Crop the normalised box (+10% margin) out of the RGB frame and ask the posture classifier."""
+def is_lying(clf, frame, b, min_conf=0.6, far_area=0.15, far_top=0.3):
+    """Crop the normalised box (+10% margin) out of the RGB frame and ask the posture classifier.
+    A far (small) box must also start below `far_top` of the image: the camera is ~35 cm up, so a person lying
+    on the floor further away is below the horizon; a jacket on a chair or a standing person reaches the top
+    (run_1210_144012: such boxes scored lying 0.83 in 6 frames in a row; the real person's far boxes start at 0.43)."""
+    if (b[2] - b[0]) * (b[3] - b[1]) < far_area and b[1] < far_top:
+        return False
     h, w = frame.shape[:2]
     bw, bh = b[2] - b[0], b[3] - b[1]
     x1, y1 = int(max(0, b[0] - .1 * bw) * w), int(max(0, b[1] - .1 * bh) * h)
@@ -155,6 +160,7 @@ async def main():
     ap.add_argument("--stop-at", type=float, default=0.75)   # same as robot.launch.py
     ap.add_argument("--slow-at", type=float, default=1.3)
     ap.add_argument("--task", default=TASK)
+    ap.add_argument("--turn-sign", type=float, default=1.0, help="+1: +wz turns left (ROS, our go2_01); -1 if wired the other way")
     ap.add_argument("--approach", metavar="YOLO_PT", help="no VLA: walk to the nearest person (YOLO person boxes)")
     ap.add_argument("--stop-area", type=float, default=0.4, help="approach: stop when the box covers this much")
     ap.add_argument("--any-pose", action="store_true",
@@ -180,7 +186,7 @@ async def main():
 
     async with websockets.connect(f"ws://{a.robot}:8765", max_size=None,
                                   subprotocols=["foxglove.sdk.v1", "foxglove.websocket.v1"]) as ws:
-        bot = Robot(ws, a.ns)
+        bot = Robot(ws, a.ns, a.turn_sign)
         await bot.setup(a.drive)
         rx = asyncio.create_task(bot.receive())
         prev, n, zeros, area = ZERO, 0, 0, 0.0

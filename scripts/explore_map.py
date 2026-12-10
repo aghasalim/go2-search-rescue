@@ -228,7 +228,7 @@ def clear_heading(s, h, need=0.9, max_off=90):
     return h
 
 
-def pick_goal(s, pose, cov, nothing_new, open_only=False, done_cells=30):
+def pick_goal(s, pose, cov, nothing_new, open_only=False, done_cells=30, walked=True):
     """Next goal: (heading in robot frame, free m, nothing_new count, covered?).
     1. a straight, open direction with new floor; 2. else the route to the nearest unvisited floor;
     3. no unvisited floor reachable twice in a row: covered."""
@@ -240,8 +240,8 @@ def pick_goal(s, pose, cov, nothing_new, open_only=False, done_cells=30):
         cov.route_from = None
         return goal, free, 0, False
     goal, left, target = cov.route(pose)
-    if goal is not None and cov.route_from is not None and np.hypot(*(pose[:2] - cov.route_from)) < 0.15:
-        cov.visit(np.r_[cov.route_target, 0.0])       # the last route did not move the dog: give that spot up
+    if goal is not None and walked and cov.route_from is not None and np.hypot(*(pose[:2] - cov.route_from)) < 0.15:
+        cov.visit(np.r_[cov.route_target, 0.0])       # faced the route and still did not move: give that spot up
         goal, left, target = cov.route(pose)
     cov.route_from = None if goal is None else pose[:2].copy()
     cov.route_target = target
@@ -258,11 +258,25 @@ def pick_goal(s, pose, cov, nothing_new, open_only=False, done_cells=30):
     return goal, (WALK_FREE + 0.01 if free > ROUTE_FREE else free), 0, False
 
 
-def repick_due(pose, goal_yaw, age, walk_for=3.0, give_up=12.0):
-    """Pick a new direction after walking `walk_for` s facing the goal, never in the middle of a turn
-    (re-picking while turning made it spin on the spot); `give_up` s if it cannot face the goal at all."""
-    err = abs((goal_yaw - pose[2] + math.pi) % (2 * math.pi) - math.pi)
-    return (age > walk_for and err < 0.3) or age > give_up
+class GoalClock:
+    """When to pick the next goal: `walk_for` s after the dog first faces it (turning time does not count: the real
+    Go2 turns at 0.2 rad/s when asked 0.5), or `give_up` s after the pick if it never manages to face it.
+    walked: the last goal was faced, so not moving since then means the way there is blocked."""
+
+    def __init__(self, walk_for=3.0, give_up=25.0):
+        self.walk_for, self.give_up, self.t, self.faced = walk_for, give_up, -1e9, None
+
+    def start(self, t):
+        self.t, self.faced = t, None
+
+    @property
+    def walked(self):
+        return self.faced is not None
+
+    def due(self, pose, goal_yaw, t):
+        if self.faced is None and abs((goal_yaw - pose[2] + math.pi) % (2 * math.pi) - math.pi) < 0.3:
+            self.faced = t
+        return (self.faced is not None and t - self.faced > self.walk_for) or t - self.t > self.give_up
 
 
 def steer(pose, goal_yaw, free, speed, max_w):
@@ -353,6 +367,8 @@ async def main():
     ap.add_argument("--done-cells", type=int, default=30, help="covered when no direction has more new cells than this")
     ap.add_argument("--policy", metavar="MODEL", help="let this SmolVLA drive from the map image instead of the rule")
     ap.add_argument("--record", metavar="DIR", help="save camera, map image, pose and command at 10 Hz for VLA training")
+    ap.add_argument("--turn-sign", type=float, default=1.0,
+                    help="+1: +wz turns left (ROS; go2_01 measured 10 Dec with /odom and LiDAR); -1 for a dog wired the other way")
     ap.add_argument("--find", metavar="YOLO_PT", help="search and rescue: explore until a lying person is seen, then go to them")
     ap.add_argument("--posture", metavar="CLS_PT", help="find: lying/sitting/standing classifier (default: wider than tall)")
     ap.add_argument("--conf", type=float, default=0.3, help="find: detector confidence threshold")
@@ -364,15 +380,15 @@ async def main():
 
     async with websockets.connect(f"ws://{a.robot}:8765", max_size=None,
                                   subprotocols=["foxglove.sdk.v1", "foxglove.websocket.v1"]) as ws:
-        bot = Robot(ws, a.ns)
+        bot = Robot(ws, a.ns, a.turn_sign)
         await bot.setup(a.drive)
         rx = asyncio.create_task(bot.receive())
         pose, path, points = np.zeros(3), [(0.0, 0.0)], []
         prev_pts, prev_scan, prev_odom, goal, goal_t, zeros, n = None, None, None, None, 0.0, 0, 0
-        cov, nothing_new, prev = Coverage(), 0, ZERO
+        cov, nothing_new, prev, clock = Coverage(), 0, ZERO, GoalClock()
         vla = VlaExplorer(a.policy) if a.policy else None
         finder = PersonSearch(a.find, a.posture, a.conf, a.stop_area, min(a.speed, 0.3)) if a.find else None
-        t_start, log = time.monotonic(), None
+        t_start, log, look_yaw, turned = time.monotonic(), None, None, 0.0
         if a.record:
             run_dir = os.path.join(a.record, time.strftime("run_%m%d_%H%M%S"))
             os.makedirs(os.path.join(run_dir, "camera"))
@@ -412,16 +428,26 @@ async def main():
                             break
                     act = await asyncio.to_thread(vla, cov.ego(pose), prev)
                 elif s is not None:
-                    if goal is None or repick_due(pose, goal_yaw, t0 - goal_t):
-                        goal, free, nothing_new, covered = pick_goal(s, pose, cov, nothing_new, a.open_only, a.done_cells)
+                    if goal is None or clock.due(pose, goal_yaw, t0):
+                        goal, free, nothing_new, covered = pick_goal(s, pose, cov, nothing_new, a.open_only, a.done_cells,
+                                                                     clock.walked)
                         if covered:
                             print(f"ROOM COVERED: {cov.fraction():.0%} of the free floor walked near")
                             break
-                        goal_t, goal_yaw = t0, pose[2] + goal
+                        clock.start(t0)
+                        goal_yaw = pose[2] + goal
                     act = steer(pose, goal_yaw, free, a.speed, a.max_w)
                 if finder and s is not None:
                     if t0 - t_start < a.look_first:
-                        act = (0.0, 0.0, 0.4)                       # look all around before walking anywhere
+                        act = (0.0, 0.0, 0.5)                       # look all around before walking anywhere
+                        if bot.odom is not None:
+                            if look_yaw is not None:                # add up the turn step by step (no wrap at 180)
+                                turned += (bot.odom[2] - look_yaw + math.pi) % (2 * math.pi) - math.pi
+                            look_yaw = bot.odom[2]
+                            if t0 - t_start > 6.0 and turned < -math.radians(20):   # told left, went right
+                                print("STOP: the dog turns the opposite way to the command (odometry). "
+                                      "Is another program driving it? Try --turn-sign -1 only if this repeats alone.")
+                                break
                     if bot.frame is not None and t0 - bot.frame_t < 0.5:
                         frame = bot.frame
                         take = finder.step(await asyncio.to_thread(finder.lying_people, frame), t0)
@@ -486,6 +512,11 @@ if __name__ == "__main__":
     assert ps.step(near, 6.3) == ZERO and not ps.found                  # close, but needs 3 close frames
     ps.step(near, 6.4)
     assert ps.found and ps.step([], 9.0) == ZERO                        # found: stays stopped
+    assert not is_lying(None, None, (0.32, 0.1, 0.56, 0.49))          # far box reaching the top: a jacket, not lying
+    ck = GoalClock()
+    ck.start(0.0)
+    assert not ck.due(np.zeros(3), math.pi, 10.0)                       # still turning slowly to face it: keep going
+    assert not ck.due(np.r_[0, 0, math.pi], math.pi, 11.0) and ck.due(np.r_[0, 0, math.pi], math.pi, 14.5)
     assert np.allclose(odom_delta(np.array([1.0, 1.0, math.pi / 2]), np.array([1.0, 2.0, math.pi])),
                        (1.0, 0.0, math.pi / 2))                       # 1 m ahead (its +y is the dog's forward), +90 deg
     room_pts = np.random.default_rng(0).uniform(-4, 4, (400, 2))     # a 30 deg turn between two scans:

@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(__file__))
-from explore_map import Coverage, pick_goal, repick_due, steer  # noqa: E402
+from explore_map import Coverage, GoalClock, pick_goal, steer  # noqa: E402
 from mcap_to_lerobot import scan_points  # noqa: E402
 from vla_foxglove import guard, sector_min  # noqa: E402
 
@@ -115,13 +115,14 @@ def lidar(g, pose, n=360, rmax=8.0):
 
 
 def run(g, start, sim_time, open_only=False, speed=0.4, max_w=0.5, stop_at=0.75, slow_at=1.3, dt=0.1, drift=0.0,
-        seed=0, policy=None, on_step=None, act_noise=0.0):
+        seed=0, policy=None, on_step=None, act_noise=0.0, real_turn=False):
     """Returns (fraction of the true free floor walked near, seconds used, path).
     drift: the explorer gets a pose that drifts like scan matching (this share of each step's distance as error,
     plus a slow heading error); the score uses the true path.
     policy: callable (map image, previous command) -> command, e.g. explore_map.VlaExplorer, instead of the rule;
     the room is then done when Coverage.route finds no unvisited floor twice, checked every 3 s.
     on_step(map image, previous command, command) is called every tick (to record training data).
+    real_turn: turn like our Go2 does (measured 10 Dec): nothing below ~0.25 rad/s, 0.2 rad/s when asked 0.5.
     act_noise: slowly varying error on the executed turn rate (rad/s), so recorded data also shows recoveries;
     on_step still gets the clean command as the label."""
     rng = np.random.default_rng(seed)
@@ -130,7 +131,7 @@ def run(g, start, sim_time, open_only=False, speed=0.4, max_w=0.5, stop_at=0.75,
     pose, cov, bumps = start.copy(), Coverage(), 0
     est = start.copy()                                          # what scan matching would report
     prev, check_t, noise = (0.0, 0.0, 0.0), 0.0, 0.0
-    goal_yaw, free, goal_t, nothing_new, path, t = pose[2], 0.0, -1e9, 0, [start[:2].copy()], 0.0  # -1e9: pick at once
+    goal_yaw, free, clock, nothing_new, path, t = pose[2], 0.0, GoalClock(), 0, [start[:2].copy()], 0.0  # picks at once
     while t < sim_time:
         s = lidar(g, pose)
         cov.add_scan(est, scan_points(s)[::2])
@@ -144,11 +145,12 @@ def run(g, start, sim_time, open_only=False, speed=0.4, max_w=0.5, stop_at=0.75,
                     break
             act = policy(ego, prev)
         else:
-            if t - goal_t > 1e8 or repick_due(est, goal_yaw, t - goal_t):
-                goal, free, nothing_new, covered = pick_goal(s, est, cov, nothing_new, open_only)
+            if clock.due(est, goal_yaw, t):
+                goal, free, nothing_new, covered = pick_goal(s, est, cov, nothing_new, open_only, walked=clock.walked)
                 if covered:
                     break
-                goal_t, goal_yaw = t, est[2] + goal
+                clock.start(t)
+                goal_yaw = est[2] + goal
             act = steer(est, goal_yaw, free, speed, max_w)
         if on_step:
             on_step(ego, prev, act)
@@ -159,6 +161,8 @@ def run(g, start, sim_time, open_only=False, speed=0.4, max_w=0.5, stop_at=0.75,
         ahead = sector_min(s.ranges, s.angle_min, s.angle_increment, 0.0, math.radians(35), s.range_min, s.range_max)
         vx, vy, wz = guard(*act, estop=False, cmd_age=0.0, scan_age=0.0, obstacle=ahead, max_v=speed, max_w=max_w,
                            stop_at=stop_at, slow_at=slow_at, scan_timeout=1.0)
+        if real_turn:
+            wz = math.copysign(max(0.0, abs(wz) - 0.25) * 0.8, wz)
         c, si = math.cos(pose[2]), math.sin(pose[2])
         nxt = pose + (dt * (c * vx - si * vy), dt * (si * vx + c * vy), dt * wz)
         i, j = int(nxt[0] / RES), int(nxt[1] / RES)
