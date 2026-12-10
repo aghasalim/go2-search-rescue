@@ -48,7 +48,7 @@ On a phone on the same Wi-Fi: `http://<mac-ip>:5173` (System Settings › Wi-Fi 
 Same setup as `go2_laptop_test` (it must sit next to this folder, as in the repo): laptop on the robot's Wi-Fi, Docker
 running, nothing installed on the robot. Works on macOS, Linux and Windows (WSL); no Node.js or Python needed on the laptop.
 - Docker Desktop (4.34 or newer): Settings › Resources › Network › **Enable host networking** (the containers use `--network host`).
-- Windows: run it in a WSL terminal (e.g. Ubuntu) on a clone made inside WSL (`cd ~ && git clone ...`, not under `/mnt/c`),
+- Windows (step by step: `go2_dashboard/WINDOWS.md`): run it in a WSL terminal (e.g. Ubuntu) on a clone made inside WSL (`cd ~ && git clone ...`, not under `/mnt/c`),
   with Docker Desktop › Settings › Resources › WSL integration on for that distro. Allow Docker through the Windows
   firewall when asked (the robot and the phone connect in). Docker Engine inside WSL instead of Docker Desktop works too,
   with `networkingMode=mirrored` under `[wsl2]` in `%UserProfile%\.wslconfig` (then `wsl --shutdown`).

@@ -28,7 +28,7 @@ bash go2_dashboard/run_on_laptop.sh        # on the robot's Wi-Fi: detector + co
 ```
 
 It rebuilds the dashboard by itself after a pull that changed it. With the robot, Docker Desktop needs **Enable host networking**
-(Settings › Resources › Network); Windows setup and details: [go2_dashboard/README.md](go2_dashboard/README.md), sections 3 and 4.
+(Settings › Resources › Network); Windows, step by step: [go2_dashboard/WINDOWS.md](go2_dashboard/WINDOWS.md); details: [go2_dashboard/README.md](go2_dashboard/README.md), sections 3 and 4.
 
 ## Team
 
