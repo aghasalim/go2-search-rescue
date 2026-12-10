@@ -8,9 +8,9 @@ HOWEST Edge-AI & Robotics (Fall 2026). A Unitree Go2 Air searches an unknown cla
 
 **Deadline: 18 December 2026** (demo to the lecturers). Lecturers: Paula Acuna and Arne Bauwens. Team: Aghasalim Mustafazada, Rafael Aldaz, Pawel Zlotkowski.
 
-<img src="docs/go2_in_the_lab.jpg" alt="The Unitree Go2 standing in the lab" height="300"> <img src="docs/go2_with_remote.jpg" alt="A Go2 on the floor with its remote control held in front" height="300">
+<img src="docs/go2_in_the_lab.jpg" alt="The Unitree Go2 standing in the lab" height="260"> <img src="docs/go2_with_remote.jpg" alt="A Go2 on the floor with its remote control held in front" height="260"> <img src="docs/go2_remote_clip.gif" alt="Short clip: a Go2 moved with its remote control" height="260">
 
-*Photos: the Go2 in the lab, and a Go2 with its remote control.*
+*Photos: the Go2 in the lab, and a Go2 with its remote control. Clip (4 s, 4 December 2026, [MP4](docs/go2_remote_clip.mp4)): a Go2 moved by hand with the remote; this is not the search mission yet.*
 
 ## Mission (MVP)
 
@@ -37,6 +37,14 @@ bash go2_dashboard/run_on_laptop.sh        # on the robot's Wi-Fi: detector + co
 
 It rebuilds the dashboard by itself after a pull that changed it. With the robot, Docker Desktop needs **Enable host networking**
 (Settings › Resources › Network); Windows, step by step: [go2_dashboard/WINDOWS.md](go2_dashboard/WINDOWS.md); details: [go2_dashboard/README.md](go2_dashboard/README.md), sections 3 and 4.
+
+## ROS 2 integration: TF tree
+
+![TF tree of the real Go2 with a description per frame](results/ros_graph/real_go2_recording_4_dec/tf_explained.png)
+
+Read from a recording of the real Go2 (4 December 2026). `odom → base_link` is the dog's position (18.8 times a second, from
+its odometry); the LiDAR, IMU and camera are fixed to the body; the leg joints move. Complete tree with all 32 transforms,
+the explanation, the node graph and the topic list: [`results/ros_graph/`](results/ros_graph/README.md).
 
 ## Team
 
