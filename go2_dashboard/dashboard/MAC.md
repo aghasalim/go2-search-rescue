@@ -39,18 +39,25 @@ Open http://localhost:5173. The stub "gets stuck" for the last 15 s of every min
 30 s, so every alert can be seen. "Take over" shows the sticks (keys on a laptop: W A S D, Q E turn, Space = STOP).
 On a phone on the same Wi-Fi: `http://<mac-ip>:5173` (System Settings › Wi-Fi › Details shows the IP).
 
-## 4. With the robot (Howest lab Go2, all in Docker on the Mac)
+## 4. With the robot (Howest lab Go2, all in Docker on the laptop)
 
-Same setup as `go2_laptop_test` (it must sit next to this folder, with `go2-students/cyclonedds-mac.xml`): Mac on the
-robot's Wi-Fi, Docker running, nothing installed on the robot.
+Same setup as `go2_laptop_test` (it must sit next to this folder, as in the repo): laptop on the robot's Wi-Fi, Docker
+running, nothing installed on the robot. Works on macOS, Linux and Windows (WSL); no Node.js or Python needed on the laptop.
+- Docker Desktop (4.34 or newer): Settings › Resources › Network › **Enable host networking** (the containers use `--network host`).
+- Windows: run it in a WSL terminal (e.g. Ubuntu) on a clone made inside WSL (`cd ~ && git clone ...`, not under `/mnt/c`),
+  with Docker Desktop › Settings › Resources › WSL integration on for that distro. Allow Docker through the Windows
+  firewall when asked (the robot and the phone connect in). Docker Engine inside WSL instead of Docker Desktop works too,
+  with `networkingMode=mirrored` under `[wsl2]` in `%UserProfile%\.wslconfig` (then `wsl --shutdown`).
+- The robot is `10.32.1.59` (another one: `ROBOT_IP=... bash run_on_laptop.sh`); `go2_laptop_test/net.sh` finds this
+  laptop's IP and writes the CycloneDDS config for the containers.
 ```bash
 bash run_on_laptop.sh           # YOLO detector + controller + LiDAR map, 3 containers; Ctrl+C stops all three
 DOMAIN=99 bash run_on_laptop.sh # dry run: another ROS domain, nothing reaches the dog
 ```
-It builds `dashboard/dist` the first time, then runs `go2_laptop_test/run_all_on_laptop.sh`. Its controller (`RosRobot`,
+It builds `dashboard/dist` in Docker the first time and again after a pull that changes it, then runs `go2_laptop_test/run_all_on_laptop.sh`. Its controller (`RosRobot`,
 the one that drives the lab dog) serves this dashboard at `/dash/` and passes its map (`lidar_map.py`, port 8081) on at `/map/`.
-Open the `DASHBOARD:` link it prints (`http://MAC:8080/dash/?t=WORD`, the `.local` one, or its QR code after
-`brew install qrencode`). The access word is kept in `go2_laptop_test/.access_word`, so a device that opened the link once
+Open the `DASHBOARD:` link it prints (`http://MAC:8080/dash/?t=WORD`, the `.local` one, on a Mac, or its QR code after
+`brew install qrencode` / `sudo apt install qrencode`). The access word is kept in `go2_laptop_test/.access_word`, so a device that opened the link once
 only needs `http://MAC:8080/dash/`. iPad: open it, then Share › Add to Home Screen for full screen (type the word once there).
 
 **AI pilot** (`go2_laptop_test/controller/pilot.py`, inside the controller on the Mac; nothing runs on the robot). It does

@@ -1,0 +1,3 @@
+# Windows clones (git autocrlf) would give these CRLF line ends, which bash in WSL and Docker cannot run
+*.sh text eol=lf
+Dockerfile* text eol=lf
