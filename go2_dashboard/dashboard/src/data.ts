@@ -120,6 +120,9 @@ async function post(path: string, body: object, ms = 1500): Promise<boolean> {
     return false;
   }
 }
+/** AI speed, 0.5-2 times the pilot's 0.3 m/s / 0.5 rad/s; the obstacle stop distances stay. */
+export const aiSpeed = (speed: number) => post('/ai/speed', { speed });
+
 /** lidar_map.py /cmd: save, reset (new map from here, old one saved first), clear (detected people). */
 export async function mapCmd(op: 'save' | 'reset' | 'clear'): Promise<{ saved?: string | null } | null> {
   try {

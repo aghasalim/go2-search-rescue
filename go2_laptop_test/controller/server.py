@@ -29,7 +29,7 @@ from urllib.error import URLError
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
-from pilot import EXPLORE_NEAR, GOING, Pilot
+from pilot import EXPLORE_NEAR, GOING, SPEED_RANGE, Pilot
 
 HERE = Path(__file__).resolve().parent
 DIST = Path(os.environ.get("DASH_DIST") or HERE.parents[1] / "go2_dashboard" / "dashboard" / "dist").resolve()
@@ -310,7 +310,8 @@ class Controller:
                     "stuck_s": self.stuck if self.mode == "auto" else 0.0,
                     "episode_s": round(now - self.t0, 1) if self.t0 else 0.0,
                     "searched": self.pilot.coverage,   # share of the reachable floor the camera has seen
-                    "vla": self.pilot.grid is None}    # the pilot would use SmolVLA's move: no map in this search
+                    "vla": self.pilot.grid is None,    # the pilot would use SmolVLA's move: no map in this search
+                    "speed": self.pilot.speed}         # AI speed, times the pilot's 0.3 m/s / 0.5 rad/s
 
     def suggest(self, vx, vy, wz):
         """A search move from ai/smolvla_driver.py; the pilot uses it only while searching, through its obstacle rule."""
@@ -510,6 +511,13 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/autonomy":
                 op, kw = parse_autonomy(body)
                 ok = self.ctrl.order(op, **kw)
+            elif path == "/ai/speed":  # dashboard slider: {speed: 0.5..2.0} times the AI's speed caps
+                s = float(body["speed"])
+                if self.ctrl.pilot is None or not math.isfinite(s):
+                    raise ValueError("needs the AI and a finite speed")
+                with self.ctrl.lock:
+                    self.ctrl.pilot.speed = min(SPEED_RANGE[1], max(SPEED_RANGE[0], s))
+                ok = True
             elif path == "/ai/vla":
                 v = [float(body[k]) for k in ("vx", "vy", "wz")]
                 if not all(math.isfinite(x) for x in v):

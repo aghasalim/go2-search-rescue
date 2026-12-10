@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from 'react';
 import type { Dash } from './types.ts';
 import type { Layout } from './logic.ts';
-import { MAP, setConnection, TOKEN } from './data.ts';
+import { aiSpeed, MAP, setConnection, TOKEN } from './data.ts';
 import { resetLayout, setLayout, setPrefs, useSettings, type Corner, type Preset } from './settings.ts';
 
 const SHAPE: Record<Layout, string> = { upright: 'the upright phone view', cockpit: 'the sideways full-screen view', split: 'this laptop', tablet: 'this tablet' };
@@ -112,6 +112,10 @@ export function SettingsSheet({ d, layout, focus, onClose }: { d: Dash; layout: 
             <input type="range" min="0.1" max="1" step="0.05" value={p.speed} onChange={(e) => setPrefs({ speed: +e.target.value })} />
             <output>{p.speed.toFixed(2)} m/s</output>
           </label>
+          {d.auto && <label className="setrow speed"><span>AI speed</span>
+            <input type="range" min="0.5" max="2" step="0.25" value={d.auto.speed ?? 1} onChange={(e) => aiSpeed(+e.target.value)} />
+            <output>{(0.3 * (d.auto.speed ?? 1)).toFixed(2)} m/s</output>
+          </label>}
         </section>
 
         {focus !== 'connection' && connection}

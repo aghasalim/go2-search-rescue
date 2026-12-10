@@ -23,7 +23,8 @@ import base64
 import heapq
 import math
 
-MAX_V, MAX_W = 0.3, 0.5        # AI speed caps (the hand caps in server.py are higher)
+MAX_V, MAX_W = 0.3, 0.5        # AI speed caps (the hand caps in server.py are higher), times Pilot.speed
+SPEED_RANGE = (0.5, 2.0)       # dashboard AI speed slider: 0.15-0.6 m/s, 0.25-1.0 rad/s
 STOP_AT, SLOW_AT = 0.45, 0.7   # m from the body centre (base_link; the nose is ~0.35 m ahead of it): stop / slow down
                                # (10 Dec: was 0.5 / 0.8; lowered so it gets nearer to people and through desk gaps)
 CORRIDOR = 0.18                # half-width of the path checked ahead (Go2 is 0.31 m wide): door frames beside it are fine
@@ -78,10 +79,11 @@ def obstacle_ahead(points, vx, vy):
     return clearance(points, vx, vy)[0]
 
 
-def guard(vx, vy, wz, ahead, beside=False, around=math.inf):
+def guard(vx, vy, wz, ahead, beside=False, around=math.inf, scale=1.0):
     """The safety rule of Salim's go2_nav/geometry.py: caps, then slow down before an obstacle and stop at STOP_AT;
-    plus half speed with something close beside the path and slow turning with anything close around the body."""
-    vx, vy, wz = (max(-m, min(m, v)) for v, m in ((vx, MAX_V), (vy, MAX_V), (wz, MAX_W)))
+    plus half speed with something close beside the path and slow turning with anything close around the body.
+    scale: the dashboard's AI speed (SPEED_RANGE) times the caps; the stop distances and TURN_SLOW stay."""
+    vx, vy, wz = (max(-m, min(m, v)) for v, m in ((vx, MAX_V * scale), (vy, MAX_V * scale), (wz, MAX_W * scale)))
     if math.hypot(vx, vy) > 1e-3:
         k = 0.0 if ahead < STOP_AT else (ahead - STOP_AT) / (SLOW_AT - STOP_AT) if ahead < SLOW_AT else 1.0
         k *= 0.5 if beside else 1.0
@@ -235,6 +237,7 @@ class Grid:
 
 class Pilot:
     def __init__(self):
+        self.speed = 1.0     # AI speed from the dashboard, times MAX_V / MAX_W (SPEED_RANGE)
         self.reported = []   # map (x, y) of people already reached: they are not approached again
         self.marks = ()      # the map laptop's people
         self.start = None    # the map's entrance this search belongs to
@@ -275,7 +278,8 @@ class Pilot:
         else:
             cmd, decision = self._search(now, persons, points, pose, vla, g, start)
             done = decision == "EXPLORED"            # the floor around a tapped spot is searched: pause
-        out = guard(*cmd, *clearance(points, cmd[0], cmd[1]))
+        cmd = tuple(x * self.speed for x in cmd)
+        out = guard(*cmd, *clearance(points, cmd[0], cmd[1]), scale=self.speed)
         self.stuck = self._stuck(now, cmd, out, pose)
         return out, decision, self.stuck, done
 
@@ -542,6 +546,7 @@ def selftest():
     assert obstacle_ahead([[0.6, 0.0]], 0.3, 0) == 0.6 and obstacle_ahead([[0.6, 0.0]], -0.3, 0) == math.inf
     assert obstacle_ahead([[0.4, 0.3], [0.4, -0.25]], 0.3, 0) == math.inf, "beside the path (door frame): not in the way"
     assert guard(1, 0, 2, 0.45) == (0.0, 0.0, MAX_W), "walking stops before an obstacle, turning stays"
+    assert guard(1, 0, 2, 2.0, scale=2.0) == (2 * MAX_V, 0.0, 2 * MAX_W) and guard(1, 0, 2, 0.45, scale=2.0)[0] == 0.0, "faster, same stop"
     assert abs(guard(0.3, 0, 0, (STOP_AT + SLOW_AT) / 2)[0] - 0.15) < 1e-9, "slows down between SLOW_AT and STOP_AT"
     assert guard(0.3, 0, 0, 0.9)[0] == 0.3, "full speed 0.9 m from an obstacle"
     ahead, beside, around = clearance([[0.4, 0.3], [2.0, 0.0]], 0.3, 0)

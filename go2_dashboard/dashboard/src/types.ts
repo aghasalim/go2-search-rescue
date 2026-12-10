@@ -15,6 +15,7 @@ export type Autonomy = {
   stuck_s: number; // seconds without progress
   episode_s: number;
   searched?: number; // share of the reachable floor the camera has seen (controller/pilot.py)
+  speed?: number; // AI speed, times 0.3 m/s / 0.5 rad/s (POST /ai/speed)
 };
 
 /** perception/lidar_map.py GET /state, only the parts the dashboard reads. */
