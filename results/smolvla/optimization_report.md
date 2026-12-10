@@ -284,51 +284,40 @@ The search mode on the dog (`scripts/explore_map.py --policy`) uses a 2-layer st
 It is tested against the rule-based explorer in the simulator (`scripts/sim_explore.py --random 12 --time 600`):
 12 random rooms, 600 s each, real turning model of the dog. Score = share of the free floor the dog walked near.
 
-| Room | Rule-based explorer | `explore_student2` (2 layers) |
-|---|---|---|
-| random0 | 80% | 64% |
-| random1 | 66% | 14% |
-| random2 | 92% | 96% |
-| random3 | 77% | 81% |
-| random4 | 80% | 54% |
-| random5 | 99% | 92% |
-| random6 | 97% | 62% |
-| random7 | 94% | 70% |
-| random8 | 96% | 71% |
-| random9 | 98% | 98% |
-| random10 | 96% | 88% |
-| random11 | 93% | 93% |
-| **Mean (worst)** | **89% (66%)** | **74% (14%)** |
-| Map of the lab room (real LiDAR map) | 86% | 92% |
+Two students, both 2 layers:
 
-`explore_student2` takes the previous command as an extra input and often repeated it (turning on the spot in
-random1). `explore_student3` is the same 2-layer student trained without that input (`--zero-state`, 12 000 steps,
-labels only, `--alpha 0`). Same test, same 12 rooms:
+- `explore_student2`: gets the map image and the previous command.
+- `explore_student3`: the same student trained without the previous command (`--zero-state`, 12 000 steps, labels only,
+  `--alpha 0`).
 
-| Room | Rule-based explorer | `explore_student3` (2 layers, no previous command) |
-|---|---|---|
-| random0 | 81% | 75% |
-| random1 | 67% | 65% |
-| random2 | 96% | 95% |
-| random3 | 81% | 81% |
-| random4 | 96% | 77% |
-| random5 | 99% | 94% |
-| random6 | 97% | 75% |
-| random7 | 95% | 68% |
-| random8 | 96% | 63% |
-| random9 | 99% | 97% |
-| random10 | 98% | 96% |
-| random11 | 93% | 91% |
-| **Mean (worst)** | **92% (67%)** | **81% (63%)** |
+| Room | Rule-based explorer | `explore_student2` | `explore_student3` |
+|---|---|---|---|
+| random0 | 81% | 62% | 75% |
+| random1 | 67% | 65% | 65% |
+| random2 | 96% | 83% | 95% |
+| random3 | 81% | 80% | 81% |
+| random4 | 96% | 84% | 77% |
+| random5 | 99% | 78% | 94% |
+| random6 | 97% | 61% | 75% |
+| random7 | 95% | 76% | 68% |
+| random8 | 96% | 95% | 63% |
+| random9 | 99% | 98% | 97% |
+| random10 | 98% | 92% | 96% |
+| random11 | 93% | 91% | 91% |
+| **Mean (worst)** | **92% (67%)** | **80% (61%)** | **81% (63%)** |
 
-- The mean is 11 points under the rule-based explorer (81% against 92%), the worst room is 63% (rule 67%).
-- Still clearly behind the rule in random4, random6, random7 and random8 (63-77% against 95-97%).
-- **This table cannot be compared with the `explore_student2` table above.** The explorer and simulator code changed
-  between the two tests (search-mode commits of 10 December); that moved the rule column from 89% to 92%.
-  `explore_student2` is being run again on the current version. Its first rooms: random0 62%, random1 65% (it was 14%
-  on the old version), so the gain in random1 comes from the code change and not from the retraining. The comparison
-  of the two students follows when that run ends.
-- `explore_student3` has not been tested on the map of the lab room yet.
+- Both students reach about 80% of the floor, 11-12 points under the rule-based explorer.
+- Training without the previous command made no real difference: 81% against 80% on average, `explore_student3` ahead
+  in 6 rooms, `explore_student2` ahead in 4, equal in 2. One run per room, so differences of a few points in one room
+  are not reliable (random8: 95% against 63%).
+- Both are clearly behind the rule in random6 and random7 (61-76% against 95-97%).
+
+An earlier test of `explore_student2` with an older version of the explorer and simulator code gave 74% (worst room 14%,
+turning on the spot in random1) against 89% for the rule. On the current code the same student reaches 65% in that room,
+so that failure came from the code around the model, not from the model. The table above replaces it.
+
+On the map of the lab room (real LiDAR map, older code version): rule 86%, `explore_student2` 92%. `explore_student3`
+has not been tested on it.
 
 ## 6. The same steps on the laptop that drives the dog: Apple M4 (10 December 2026)
 
