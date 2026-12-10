@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Go2 all-in-one</title>
+<style>
+  html, body { margin:0; height:100%; background:#111; }
+  body { display:grid; grid-template-columns:1fr 1fr; gap:6px; padding:6px; box-sizing:border-box; }
+  @media (orientation:portrait) { body { grid-template-columns:1fr; grid-template-rows:1fr 1fr; } }
+  iframe { width:100%; height:100%; border:1px solid #333; border-radius:8px; background:#000; }
+</style>
+</head>
+<body>
+<!-- Left: controller (camera = detector picture with boxes, LiDAR scan, sticks, STOP). Right: lidar_map.py (3D map, people, path).
+     Opened as /all?t=TOKEN&map=8081 from server.py; map = the lidar_map.py --port on this same machine. -->
+<iframe id="ctrl" allow="fullscreen"></iframe>
+<iframe id="map"></iframe>
+<script>
+const q = new URLSearchParams(location.search), T = q.get('t') || '';
+const tok = T ? '?t=' + encodeURIComponent(T) : '';
+document.getElementById('ctrl').src = '/' + tok;
+document.getElementById('map').src = `${location.protocol}//${location.hostname}:${q.get('map') || 8081}/`;
+// Space/Esc = STOP even when this outer page has focus (inside the map frame keys go to the map: click STOP there)
+addEventListener('keydown', e => {
+  if (e.code !== 'Space' && e.key !== 'Escape') return;
+  e.preventDefault();
+  fetch('/action' + tok, {method:'POST', headers:{'Content-Type':'application/json'}, body:'{"name":"stop"}'});
+});
+</script>
+</body>
+</html>

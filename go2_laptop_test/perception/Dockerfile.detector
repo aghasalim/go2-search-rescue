@@ -1,0 +1,19 @@
+# CPU image: works on the robot computer (arm64) and on any laptop/PC (amd64).
+# Build:  docker build -f Dockerfile.detector -t go2/yolo-detector:cpu .
+# Run:    see README.md (needs --network host --ipc host so it sees the driver's topics)
+FROM ros:humble-ros-base
+SHELL ["/bin/bash", "-c"]
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3-pip ros-humble-vision-msgs ros-humble-foxglove-msgs ros-humble-rmw-cyclonedds-cpp \
+      libgl1 libglib2.0-0 \
+ && rm -rf /var/lib/apt/lists/*
+# CPU-only PyTorch (small). On a Jetson use Dockerfile.detector.jetson for the GPU.
+RUN pip3 install --no-cache-dir "numpy<2" \
+ && if [ "$(uname -m)" = "x86_64" ]; then pip3 install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu; else pip3 install --no-cache-dir torch torchvision; fi \
+ && pip3 install --no-cache-dir "numpy<2" "opencv-python-headless<4.12" "ultralytics>=8.3.0" \
+ && pip3 uninstall -y opencv-python 2>/dev/null; pip3 install --no-cache-dir --force-reinstall --no-deps "opencv-python-headless<4.12"
+WORKDIR /perception
+COPY yolo_person_node.py yolo_posture.py fake_camera.py run_detector.sh ./
+ENV PYTHONUNBUFFERED=1 YOLO_CONFIG_DIR=/tmp/ultralytics
+ENTRYPOINT ["/bin/bash", "-c", "source /opt/ros/humble/setup.bash && exec \"$@\"", "--"]
+CMD ["python3", "yolo_person_node.py"]

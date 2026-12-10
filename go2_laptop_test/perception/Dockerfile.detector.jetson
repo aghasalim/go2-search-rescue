@@ -1,0 +1,19 @@
+# GPU image for a Jetson on JetPack 6.x (L4T r36, Ubuntu 22.04): Ultralytics' Jetson image has CUDA PyTorch;
+# ROS 2 Humble is added from apt. Check the board first: `cat /etc/nv_tegra_release` must say R36.
+# Build ON the Jetson:  docker build -f Dockerfile.detector.jetson -t go2/yolo-detector:jetson .   (~10 min, ~8 GB)
+FROM ultralytics/ultralytics:latest-jetson-jetpack6
+SHELL ["/bin/bash", "-c"]
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg lsb-release software-properties-common \
+ && add-apt-repository -y universe \
+ && curl -sSL https://raw.githubusercontent.com/ros/rosdistro/master/ros.key -o /usr/share/keyrings/ros-archive-keyring.gpg \
+ && echo "deb [arch=arm64 signed-by=/usr/share/keyrings/ros-archive-keyring.gpg] http://packages.ros.org/ros2/ubuntu jammy main" > /etc/apt/sources.list.d/ros2.list \
+ && apt-get update && apt-get install -y --no-install-recommends \
+      ros-humble-ros-base ros-humble-vision-msgs ros-humble-foxglove-msgs ros-humble-rmw-cyclonedds-cpp \
+ && rm -rf /var/lib/apt/lists/*
+RUN pip3 install --no-cache-dir "numpy<2"
+WORKDIR /perception
+COPY yolo_person_node.py yolo_posture.py fake_camera.py run_detector.sh ./
+ENV PYTHONUNBUFFERED=1 YOLO_CONFIG_DIR=/tmp/ultralytics
+ENTRYPOINT ["/bin/bash", "-c", "source /opt/ros/humble/setup.bash && exec \"$@\"", "--"]
+CMD ["python3", "yolo_person_node.py"]

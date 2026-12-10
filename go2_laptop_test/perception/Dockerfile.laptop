@@ -1,0 +1,17 @@
+# Detector on your LAPTOP for the Howest lab Go2: ROS 2 Jazzy + CycloneDDS on domain 42, like the lab's go2-students image,
+# plus YOLO, PyAV (H.264 camera) and a Foxglove bridge to view the result. Built and started by run_on_laptop.sh.
+FROM ros:jazzy-ros-base
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3-pip python3-av ros-jazzy-rmw-cyclonedds-cpp ros-jazzy-foxglove-bridge ros-jazzy-foxglove-msgs ros-jazzy-vision-msgs \
+ && rm -rf /var/lib/apt/lists/*
+# CPU-only torch (PyPI's arm64 wheels now pull GBs of CUDA libraries); numpy stays 1.x (ROS Jazzy's message libraries are built against it); headless OpenCV (no GUI libs in the image)
+RUN PIP="pip3 install --no-cache-dir --break-system-packages" \
+ && $PIP torch torchvision --index-url https://download.pytorch.org/whl/cpu \
+ && $PIP "numpy<2" "opencv-python-headless<4.12" "ultralytics>=8.4" \
+ && pip3 uninstall -y --break-system-packages opencv-python 2>/dev/null; \
+    $PIP --force-reinstall --no-deps "opencv-python-headless<4.12"
+# lidar_map.py (run_map_on_laptop.sh) reads the Foxglove bridge: websockets + rosbags for CDR; numpy<2 again so rosbags can't lift it
+RUN pip3 install --no-cache-dir --break-system-packages "numpy<2" "websockets>=12" rosbags
+ENV RMW_IMPLEMENTATION=rmw_cyclonedds_cpp ROS_DOMAIN_ID=42 CYCLONEDDS_URI=file:///cyclonedds.xml \
+    PYTHONUNBUFFERED=1 YOLO_CONFIG_DIR=/tmp/ultralytics
+WORKDIR /perception

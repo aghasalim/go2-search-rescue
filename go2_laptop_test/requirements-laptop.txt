@@ -1,0 +1,4 @@
+# Laptop test kit. The models were trained with ultralytics 8.4.226; older versions may not load best.pt.
+ultralytics>=8.4     # detector; also installs torch, opencv-python, numpy
+websockets>=12       # only for --url ws://ROBOT:8765 (Foxglove bridge on the robot)
+rosbags              # only for --url ws://ROBOT:8765

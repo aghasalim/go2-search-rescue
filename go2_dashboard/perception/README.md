@@ -1,5 +1,8 @@
 # Live person detection on the Go2, viewed in Foxglove
 
+> This folder only has the LiDAR map stub. The detector files below (`yolo_person_node.py`, `run_detector.sh`, models)
+> live in `../../go2_laptop_test/perception/`; its README there is the current one and documents the `persons_json` format.
+
 `yolo_person_node.py` is a ROS 2 node. It reads the Go2 front camera (`/camera/image_raw` from go2_ros2_sdk),
 runs your YOLO pose model on the newest frame, and publishes a picture with boxes, skeletons and
 `lying / sitting / standing + confidence` that you open in Foxglove like any other topic.

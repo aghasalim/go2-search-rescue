@@ -1,0 +1,45 @@
+{
+  "configById": {
+    "Image!annotated": {
+      "imageMode": {
+        "imageTopic": "/go2_01/perception/annotated/compressed"
+      }
+    },
+    "Image!camera": {
+      "imageMode": {
+        "imageTopic": "/go2_01/camera/video/h264",
+        "annotations": {
+          "/go2_01/perception/annotations": { "visible": true }
+        }
+      }
+    },
+    "RawMessages!detections": {
+      "defaultExpanded": true,
+      "topicPath": "/go2_01/perception/detections"
+    },
+    "RawMessages!persons": {
+      "defaultExpanded": false,
+      "topicPath": "/go2_01/perception/persons_json"
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": { "speed": 1 },
+  "layout": {
+    "direction": "row",
+    "first": "Image!annotated",
+    "second": {
+      "direction": "column",
+      "first": "Image!camera",
+      "second": {
+        "direction": "row",
+        "first": "RawMessages!detections",
+        "second": "RawMessages!persons",
+        "splitPercentage": 50
+      },
+      "splitPercentage": 50
+    },
+    "splitPercentage": 60
+  },
+  "savedProps": { "topics": [] }
+}
