@@ -8,6 +8,10 @@ HOWEST Edge-AI & Robotics (Fall 2026). A Unitree Go2 Air searches an unknown cla
 
 **Deadline: 18 December 2026** (demo to the lecturers). Lecturers: Paula Acuna and Arne Bauwens. Team: Aghasalim Mustafazada, Rafael Aldaz, Pawel Zlotkowski.
 
+<img src="docs/go2_in_the_lab.jpg" alt="The Unitree Go2 standing in the lab" height="300"> <img src="docs/go2_with_remote.jpg" alt="A Go2 on the floor with its remote control held in front" height="300">
+
+*Photos: the Go2 in the lab, and a Go2 with its remote control.*
+
 ## Mission (MVP)
 
 1. The rescuer places the Go2 at the classroom door and starts the mission from the dashboard.
