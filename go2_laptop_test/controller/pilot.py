@@ -2,17 +2,20 @@
 
 It never talks to the robot: every 0.1 s step() returns a velocity, and server.py's Controller decides whether it may be
 sent. STOP, Pause AI and a hand on the stick always win (Controller.ai_tick). Behaviour, most important first:
-  1. an order from the dashboard: go to person #n, return to the entrance or explore a tapped spot -> drive there along
-     a path planned on the LiDAR map (around desks), then report and pause;
+  1. an order from the dashboard: go to person #n or return to the entrance -> drive there along a path planned on the
+     LiDAR map (around desks), then report and pause; explore a tapped spot -> drive there, search the floor within
+     AREA_R of it again (as in 3, lying people included), then pause;
   2. a lying person in the camera (detector + crop posture, perception/yolo_person_node.py) -> walk up to them, stop and
-     report for a few seconds, then search on (they are not approached again);
+     report for a few seconds, then search on (they are not approached again): finding people never ends the search;
   3. otherwise search the room: drive to the nearest floor the camera has not looked at yet, or to the edge of the map
      next to unmapped space it has not looked into (behind desks, through doors: the LiDAR maps it once the dog is
      there). When nothing of either is left that it can reach, every person in the room has been found: it walks back
      to the entrance and pauses ("Search done"). The map laptop (perception/lidar_map.py) draws the rescue path from
      the entrance: most need of help first (lying, sitting, standing), shortest within each.
-     SmolVLA's move (ai/smolvla_driver.py) is used only without a map: it sees one frame and remembers nothing, so it
-     cannot tell which floor is searched and would never finish the room.
+     SmolVLA's move (ai/smolvla_driver.py) is used only while this search has had no map at all: it sees one frame and
+     remembers nothing, so it cannot tell which floor is searched and would never finish the room. A map that drops out
+     for a moment (a missed /state poll: the Mac busy with SmolVLA) makes the dog wait, and the search keeps its memory.
+     SmolVLA was trained to stop 1 m in front of a person: when it stands still REPORT_S, the pilot moves on by itself.
 Speeds are capped at 0.3 m/s and 0.5 rad/s; walking stops STOP_AT before any LiDAR point in its path (turning stays
 allowed). Without a map position it falls back to turning on the spot and walking a bit.
 """
@@ -40,6 +43,9 @@ LOOKAHEAD = 0.6                # follow a planned path by aiming at its point th
 REPLAN_S, GIVE_UP_S, REPORT_S = 2.0, 6.0, 3.0   # path refresh; unreachable search goal; stand still to report a person
 STOP_AREA = 0.4                # visual approach: stop when the person's box covers this much of the image
 SEARCH_W, WANDER_S = 0.3, 5.0  # no-map search: turn rate (rad/s), then walk this long after each full turn
+AREA_R = 2.0                   # "Explore a spot": once there, search the floor this close to the tapped spot, then pause
+EXPLORE_NEAR = 1.0             # ... "there" = this close: a tap on a desk or wall still works (lab map: 11 of 12 taps, 7 at 0.3 m)
+PERSON_ERR = 0.5               # a reported person's remembered position can be this far off (sims: 4-5 re-approaches of 2 people -> 3)
 ZERO = (0.0, 0.0, 0.0)
 # what the dashboard shows (go2_dashboard/dashboard/src/logic.ts describes them)
 GOING = {"person": "APPROACH_PERSON", "entrance": "RETURN_TO_ENTRANCE", "explore": "EXPLORE_HERE", "home": "RETURN_TO_ENTRANCE"}
@@ -109,13 +115,17 @@ def go_to_cmd(pose, target, stop_dist, v=MAX_V, k_turn=1.5):
 
 
 def seen_before(box, pose, reported, tol=math.radians(10)):
-    """True if a camera box points (within tol) at a person already reached. Direction only: the 2D LiDAR may not
+    """True if a camera box points at a person already reached: within tol, wider close to them (their remembered
+    position may be PERSON_ERR off, so from nearby they show at another bearing). Direction only: the 2D LiDAR may not
     see a person lying on the floor, so their distance from it would be wrong."""
     if pose is None:
         return False
     b = (0.5 - (box[0] + box[2]) / 2) * HFOV        # bearing of the box centre, + = left
-    return any(math.dist(r, pose[:2]) < 8.0 and abs(wrap(math.atan2(r[1] - pose[1], r[0] - pose[0]) - pose[2] - b)) < tol
-               for r in reported)
+    for r in reported:
+        d = math.dist(r, pose[:2])
+        if d < 8.0 and abs(wrap(math.atan2(r[1] - pose[1], r[0] - pose[0]) - pose[2] - b)) < max(tol, math.atan2(PERSON_ERR, d)):
+            return True
+    return False
 
 
 class Grid:
@@ -233,10 +243,12 @@ class Pilot:
         self.grid, self.coverage = None, 0.0
         self.reset(None, 0.0)
 
-    def reset(self, target, now):
-        """New task. target: None = search, else (kind, (x, y), stop_dist) with kind person / entrance / explore / home."""
-        self.target, self.t0 = target, now
-        self.close_since = self.fwd_since = self.stuck_since = self.ref = self.goal = self.path = None
+    def reset(self, target, now, area=None):
+        """New task. target: None = search, else (kind, (x, y), stop_dist) with kind person / entrance / explore / home.
+        area: ((x, y), r) = search only the floor within r of (x, y), then end ("Explore a spot", once there)."""
+        self.target, self.t0, self.area = target, now, area
+        self.close_since = self.fwd_since = self.stuck_since = self.ref = self.goal = self.path = self.vla_still = None
+        self.vla_off = -1e9      # until then the pilot searches by itself, not SmolVLA
         self.fwd_area, self.turn_dir, self.last_seen, self.report_until = 0.0, 1.0, -1e9, -1e9
         self.plan_t, self.stuck, self.live = -1e9, 0.0, (frozenset(), frozenset())
 
@@ -246,7 +258,9 @@ class Pilot:
         vla: SmolVLA's (vx, vy, wz) or None, grid: the map laptop's view["grid"], start: its view["start"] (entrance),
         marks: its people [{"x", "y", ...}]. done: the task ended (the Controller then pauses the AI)."""
         self.marks = marks
-        if start != self.start:                  # "New map from here" on the dashboard: a new search
+        # "New map from here" on the dashboard: a new search. No start = the map laptop missed a poll: not a new map
+        # (that wiped what was searched and who was reported, so the dog started over and re-approached everyone)
+        if start is not None and start != self.start:
             self.seen, self.skip, self.reported, self.start, self.grid = set(), set(), [], start, None
         if grid is not None and (self.grid is None or grid["data"] != self.grid.data or grid["ox"] != self.grid.ox):
             self.grid = Grid(grid)
@@ -260,6 +274,7 @@ class Pilot:
             cmd, decision, done = self._drive(now, pose, g)
         else:
             cmd, decision = self._search(now, persons, points, pose, vla, g, start)
+            done = decision == "EXPLORED"            # the floor around a tapped spot is searched: pause
         out = guard(*cmd, *clearance(points, cmd[0], cmd[1]))
         self.stuck = self._stuck(now, cmd, out, pose)
         return out, decision, self.stuck, done
@@ -274,6 +289,12 @@ class Pilot:
         if d <= stop or (d <= stop + 1.0 and self.stuck >= 3.0):
             if kind == "person":
                 self.reported.append(xy)
+            if kind == "explore" and g:              # there: look at the floor around the spot again, then pause
+                around = set()
+                self._mark_around(xy, g, AREA_R, around)
+                self.seen -= around
+                self.reset(None, now, (xy, AREA_R))
+                return ZERO, "EXPLORE_HERE", False
             return ZERO, DONE[kind], True
         if self.stuck >= 2 * GIVE_UP_S:                # no way through: pause and say so, do not stand there for good
             return ZERO, "NO_ROUTE", True
@@ -287,6 +308,8 @@ class Pilot:
     def _search(self, now, persons, points, pose, vla, g, start):
         if now < self.report_until:
             return ZERO, "STOP_AND_REPORT"                   # standing next to a person for a moment
+        if self.grid is not None and (g is None or pose is None):   # map lost for a moment: wait for it. Without a pose
+            return ZERO, "NO_MAP_POSITION"                   # it cannot tell reported people from new ones, nor search
         lying = [box for box, posture in persons if posture == "lying" and not seen_before(box, pose, self.reported)]
         cmd, area = approach_cmd(lying)
         big = max(lying, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), default=None)
@@ -315,8 +338,12 @@ class Pilot:
             return ZERO, "APPROACH_PERSON"                   # just lost them: wait a moment
         if g and pose is not None:
             return self._explore(now, pose, g, start)
-        if vla is not None:
-            return tuple(vla), "SEARCH"
+        if vla is not None and now >= self.vla_off:
+            self.vla_still = None if any(abs(v) > 0.02 for v in vla) else self.vla_still or now
+            if self.vla_still is None or now - self.vla_still < REPORT_S:
+                return tuple(vla), "SEARCH"
+            # SmolVLA stopped in front of someone (its training task ends there): one turn and walk of our own, then it again
+            self.vla_off, self.vla_still, self.t0 = now + 2 * math.pi / SEARCH_W + WANDER_S, None, now
         turn = 2 * math.pi / SEARCH_W                        # no map: turn a full circle, walk a bit, repeat
         walk = (now - max(self.t0, self.last_seen)) % (turn + WANDER_S) >= turn
         if walk and obstacle_ahead(points, MAX_V, 0.0) >= SLOW_AT:
@@ -335,19 +362,23 @@ class Pilot:
             # goals: unsearched floor the dog can stand on; the floor right next to furniture is seen from there
             # the edge of the map counts too (Grid.rim): the LiDAR maps more on the way, so the search does not end at
             # what the entrance could see (frontier exploration)
+            a = self.area
             new = lambda i: ((g.floor(i) or i in g.rim) and i not in g.tight and g.key(*g.xy(i)) not in self.seen
-                             and g.key(*g.xy(i)) not in self.skip and math.dist(g.xy(i), pose[:2]) >= MIN_GOAL)
+                             and g.key(*g.xy(i)) not in self.skip and math.dist(g.xy(i), pose[:2]) >= MIN_GOAL
+                             and (a is None or math.dist(g.xy(i), a[0]) <= a[1]))
             same = lambda i: math.dist(g.xy(i), goal) < g.res
             self.path, self.plan_t = g.plan(pose[:2], new if goal is None else same, self.live), now
             if self.path is None and goal is not None:       # old goal no longer reachable: pick another
                 self.path = g.plan(pose[:2], new, self.live)
             self.goal = self.path[-1] if self.path else None
             self.coverage = self._coverage(g, pose[:2])
+        if self.goal is None and self.area:                  # the floor around the tapped spot is searched
+            return ZERO, "EXPLORED"
         if self.goal is None:                                # nothing left the dog can reach: everyone is found
             home = tuple(start) if start else pose[:2]
             self.reset(("home", home, 0.5), now)
             return ZERO, "RETURN_TO_ENTRANCE"
-        return self._follow(pose, self.path) or ZERO, "SEARCH"
+        return self._follow(pose, self.path) or ZERO, "EXPLORE_HERE" if self.area else "SEARCH"
 
     def _live(self, g, pose, points):
         """Cells of what the LiDAR sees now within 2.5 m (a lying person, someone walking by, a moved chair), which the
@@ -452,12 +483,15 @@ def make_grid(w, h, obstacles, res=0.1):
     return {"w": w, "h": h, "res": res, "ox": 0.0, "oy": 0.0, "data": base64.b64encode(bytes(code)).decode()}
 
 
-def simulate(grid, start, people=(), seconds=900.0, dt=0.1, lidar=None):
+def simulate(grid, start, people=(), seconds=900.0, dt=0.1, lidar=None, explore=None):
     """The pilot searching a map grid with a perfect robot: LiDAR = the grid's obstacles, a camera box for every
     person in view (line of sight). lidar: range (m) of a LiDAR that maps the room as the dog walks (the pilot starts
-    with only what it sees from the start); None = the whole map from the start.
-    -> dict: how it ended, time, coverage of the whole map, people reported, times inside an obstacle."""
+    with only what it sees from the start); None = the whole map from the start. explore: (x, y) of an "Explore a spot"
+    order instead of the room search.
+    -> dict: how it ended, time, coverage of the whole map, people reported, times inside an obstacle, where it ended."""
     g, p = Grid(grid), Pilot()
+    if explore:
+        p.reset(("explore", explore, EXPLORE_NEAR), 0.0)
     obst = [g.xy(i) for i in range(g.w * g.h) if g.code[i] == 4]
     pose, t, hits, decisions, marks = [start[0], start[1], 0.0], 0.0, 0, [], []
     known, view = bytearray(g.w * g.h), grid
@@ -500,7 +534,8 @@ def simulate(grid, start, people=(), seconds=900.0, dt=0.1, lidar=None):
     sv = p.searched_view()
     assert sum(base64.b64decode(sv["data"])) > 0 and sv["w"] == g.w
     return {"end": decision, "t": round(t, 1), "coverage": p.coverage, "reported": len(p.reported), "gave_up": len(p.skip),
-            "in_obstacle": hits, "home_dist": round(math.dist(pose[:2], start), 2), "decisions": decisions}
+            "in_obstacle": hits, "home_dist": round(math.dist(pose[:2], start), 2), "at": [round(v, 2) for v in pose[:2]],
+            "decisions": decisions}
 
 
 def selftest():
@@ -549,6 +584,15 @@ def selftest():
     assert p.step(5.0, near, pts, (0, 0, 0))[1] == "SEARCH", "reported -> search on"
     assert p.step(5.0, [((0.0, 0.4, 0.2, 0.6), "lying")], pts, (0, 0, 0))[1] == "APPROACH_PERSON", "another one, left"
     assert p.step(7.0, [], pts, (0, 0, 0), vla=(0.2, 0.0, 0.1))[0] == (0.2, 0.0, 0.1), "SmolVLA drives the search"
+    for t in range(80, 115):   # SmolVLA stands 1 m from someone (its training task ends there): the pilot moves on
+        out = p.step(t / 10, [], pts, (0, 0, 0), vla=ZERO)
+    assert out[0] != ZERO and out[1] == "SEARCH", out
+    # a missed /state poll (no pose, map or start for a step) is no new map: what was searched and who was reported stay
+    p = Pilot()
+    p.step(0.0, [], [], (1.5, 1.5, 0.0), grid=make_grid(30, 30, []), start=(1.5, 1.5))
+    seen, p.reported = len(p.seen), [(2.5, 1.5)]
+    out = p.step(0.1, [((0.4, 0.5, 0.6, 0.6), "lying")], [], None, vla=(0.2, 0.0, 0.0))
+    assert out[:2] == (ZERO, "NO_MAP_POSITION") and len(p.seen) == seen and p.reported, "wait, keep the search's memory"
     # full search: 6 x 4 m room, a 2 x 0.8 m block of desks, a partition, two people lying -> both reported, all the
     # floor seen, then back to the entrance; never inside an obstacle
     w, h = 60, 40
@@ -558,6 +602,11 @@ def selftest():
     res = simulate(make_grid(w, h, obstacles), (0.6, 0.6), people=[(5.3, 3.3), (3.0, 3.4)])
     assert res["end"] == "SEARCH_COMPLETE" and res["home_dist"] <= 1.0, res
     assert res["coverage"] >= 0.95 and res["reported"] == 2 and res["in_obstacle"] == 0, res
+    # "Explore a spot" above the desks: walk there, search the floor around it (the person lying there is reported, the one
+    # behind the partition is not: outside AREA_R), then pause
+    spot = simulate(make_grid(w, h, obstacles), (0.6, 0.6), people=[(3.0, 3.4), (5.3, 0.8)], explore=(1.5, 3.0))
+    assert spot["end"] == "EXPLORED" and spot["reported"] == 1 and spot["in_obstacle"] == 0, spot
+    assert math.dist(spot["at"], (1.5, 3.0)) <= AREA_R and spot["coverage"] < 0.9, spot
     # nothing mapped beforehand: two rooms joined by a door, desks hide the rest from the entrance, a 4 m LiDAR maps the
     # rooms as the dog walks. Searching only mapped floor ended after 3 s with 28 % seen; unmapped space as goals: all
     w, h = 80, 40
@@ -569,7 +618,8 @@ def selftest():
     assert two["end"] == "SEARCH_COMPLETE" and two["coverage"] >= 0.95 and two["reported"] == 2, two
     assert two["in_obstacle"] == 0 and two["home_dist"] <= 1.0, two
     print("pilot selftest ok", {k: v for k, v in res.items() if k != "decisions"},
-          "unmapped rooms:", {k: v for k, v in two.items() if k != "decisions"})
+          "unmapped rooms:", {k: v for k, v in two.items() if k != "decisions"},
+          "explore a spot:", {k: v for k, v in spot.items() if k != "decisions"})
 
 
 if __name__ == "__main__":

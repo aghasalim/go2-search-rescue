@@ -3,10 +3,12 @@
 
 Runs natively on the Mac (Apple GPU; Docker on a Mac has none). It never drives the dog: it reads the raw camera from
 controller/server.py (GET /frame.jpg) and sends its move to POST /ai/vla. The pilot in the controller uses that move only
-while it is searching (no order, no lying person in view) without a LiDAR map position (with one, its own map search wins:
-SmolVLA remembers nothing, so it cannot finish a room), passes it through its obstacle rule, and the controller sends
-it only while the AI is in charge, so STOP, Pause AI and the sticks work as without SmolVLA. Stopping this script = the
-pilot searches by itself again (turn, walk, repeat).
+while it is searching (no order, no lying person in view) and this search has had no LiDAR map at all (with one, its own
+map search wins: SmolVLA remembers nothing, so it cannot finish a room; /autonomy says so in "vla", and the model then
+idles, so it does not slow down the map and the detector on this laptop), passes it through its obstacle rule, and the
+controller sends it only while the AI is in charge, so STOP, Pause AI and the sticks work as without SmolVLA. Stopping
+this script = the pilot searches by itself again (turn, walk, repeat). SmolVLA was trained to stop 1 m in front of a
+person: when its move stays zero for 3 s, the pilot turns and walks on by itself before taking SmolVLA's moves again.
   python3.12 -m venv ai/.venv && ai/.venv/bin/pip install "lerobot[smolvla]"
   gh release download scan_v1-model -R AldazRafa/go2-search-rescue -p smolvla_go2_scan_v1.zip -D ~ && unzip ~/smolvla_go2_scan_v1.zip -d ~
   ai/.venv/bin/python ai/smolvla_driver.py ~/smolvla_go2_scan_v1
@@ -65,7 +67,7 @@ def main():
         t0 = time.monotonic()
         try:
             auto = json.loads(get("/autonomy"))
-            if auto["mode"] != "auto" or auto["decision"] != "SEARCH":   # only the search phase uses SmolVLA
+            if auto["mode"] != "auto" or auto["decision"] != "SEARCH" or not auto.get("vla", True):   # only a map-less search uses it
                 policy.reset()
                 prev = (0.0, 0.0, 0.0)
                 time.sleep(0.2)

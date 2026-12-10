@@ -29,7 +29,7 @@ from urllib.error import URLError
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
-from pilot import GOING, Pilot
+from pilot import EXPLORE_NEAR, GOING, Pilot
 
 HERE = Path(__file__).resolve().parent
 DIST = Path(os.environ.get("DASH_DIST") or HERE.parents[1] / "go2_dashboard" / "dashboard" / "dist").resolve()
@@ -279,7 +279,7 @@ class Controller:
             return ("person", (p["x"], p["y"]), 1.0) if p else None
         if op == "return_to_entrance":
             return ("entrance", tuple(v["start"]), 0.3) if v.get("start") else None
-        return ("explore", (x, y), 0.3)
+        return ("explore", (x, y), EXPLORE_NEAR)
 
     def order(self, op, **kw):
         """An order for the AI from the dashboard. While STOP is latched only pause/manual are taken: resume first."""
@@ -309,7 +309,8 @@ class Controller:
             return {"mode": self.mode, "decision": self.decision, "since_s": round(now - self.since, 1),
                     "stuck_s": self.stuck if self.mode == "auto" else 0.0,
                     "episode_s": round(now - self.t0, 1) if self.t0 else 0.0,
-                    "searched": self.pilot.coverage}   # share of the reachable floor the camera has seen
+                    "searched": self.pilot.coverage,   # share of the reachable floor the camera has seen
+                    "vla": self.pilot.grid is None}    # the pilot would use SmolVLA's move: no map in this search
 
     def suggest(self, vx, vy, wz):
         """A search move from ai/smolvla_driver.py; the pilot uses it only while searching, through its obstacle rule."""

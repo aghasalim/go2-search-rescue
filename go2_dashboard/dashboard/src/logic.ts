@@ -85,7 +85,7 @@ const ACTIONS: Record<string, string> = {
   APPROACH_PERSON: 'Approaching a person', STOP_AND_REPORT: 'Reporting a person',
   RETURN_TO_ENTRANCE: 'Returning to entrance', TURN_LEFT_45: 'Turning left', TURN_RIGHT_45: 'Turning right',
   // controller/pilot.py
-  READY: 'Ready: dog at the entrance, press Start search', SEARCH: 'Searching', EXPLORE_HERE: 'Going to the tapped spot',
+  READY: 'Ready: dog at the entrance, press Start search', SEARCH: 'Searching', EXPLORE_HERE: 'Exploring the tapped spot',
   EXPLORED: 'At the tapped spot', AT_ENTRANCE: 'At the entrance', NO_MAP_POSITION: 'Waiting for the map position',
   SEARCH_COMPLETE: 'Search done: back at the entrance',
   NO_ROUTE: 'No way through: drive closer by hand',
