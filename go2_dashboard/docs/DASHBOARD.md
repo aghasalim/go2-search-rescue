@@ -119,6 +119,9 @@ Rivian's and Mercedes' "Customise remote controls" pattern (reorder a fixed list
 
 - **Colour carries meaning only.** `danger/STOP` red, `warning/stuck/near obstacle` amber, `AUTO/link ok` green, `robot` cyan,
   `people + path` yellow. Posture is shown as **icon + label**, not colour. A lying person gets a pulsing ring and the `LYING` label.
+  Changed 2026-12-10 at Pawel's request (`dashboard/` and `dashboard-enhanced/`): people are coloured by need of help, yellow standing,
+  orange sitting (or unknown), red lying (`.sev1/.sev2` in styles.css, `HELP` in logic.ts); buttons stay yellow so the only
+  red button is STOP. The map's rescue walk visits lying, then sitting, then standing people (perception/lidar_map.py).
   (Today `lidar_dashboard.html` colours lying people red, which clashes with STOP; change that when porting.)
 - **Dark theme (default, smoke/night):** bg `#0b0d11`, surface `#161a21`, line `#2a2f3a`, text `#e6e8ec`, dim `#9aa3b2`.
   Dark map chips on the video, like Citizen and Tesla Robotaxi.
@@ -241,3 +244,45 @@ Using it later: in a Claude session, say *"use my Mobbin collection Go2 rescue d
 (screens + any comments you add on Mobbin) before building a screen. Mobbin has **no drone or robot apps**, so search for the closest
 pattern instead: ride tracking, video-call PiP, car remote controls, SOS, editable dashboards. Queries for "drone live camera
 controls" and "robot vacuum map" returned nothing.
+
+## 10. Enhancing today's look (2026-12-10)
+
+Decided with Pawel: no new skins (Instrument, Field kit, Signal, Tiles, Wayfinding and Broadcast were tried and dropped).
+Keep today's layout, colours, font and behaviour and polish them. Built and checked in `dashboard-enhanced/`, a copy of
+`dashboard/` on port 5174 (`bash dashboard-enhanced/run_demo_mac.sh`); `dashboard/` itself is unchanged until this is
+approved. Canvas with the reasoning: https://claude.ai/artifact/KCKHUsbc7qppDL2AUKYU41 (private).
+
+| # | Enhancement | Where | Checked (stub robot + demo map, 5174 next to 5173) |
+|---|---|---|---|
+| 1 | One shape rule: 8 px small labels, 12 px controls and rows, 16 px cards, bar buttons and STOP | `styles.css` | buttons and cards use only 12 and 16 px |
+| 2 | No glass: the people card loses its blur; shadows tinted with the slate ground | `styles.css` | blur gone, dark theme looks as before |
+| 3 | Pressed state: every button darkens and moves down 1 px while pressed, STOP included (a state, not an animation) | `styles.css` | rule active on all buttons |
+| 4 | Sunlight map: black edge on the yellow path, people and entrance (was about 1.4:1 on white) | `MapView.tsx` | side by side with today in sunlight |
+| 5 | Glove targets: icon buttons and people chips take taps 4 px around them (56 px) without moving | `styles.css` | a tap 3 px outside the gear hits it; buttons 10 px apart keep their own taps |
+
+**Readability and layout pass (2026-12-10), copied into `dashboard/` the same day** (old source kept in
+`backups/dashboard-src-2026-12-10/`; `dist/` rebuilt). Text is 13 px or larger (secondary 14, main buttons 15, phone body 17).
+Four test agents, each on its own stub robot + demo map (`bash dashboard-enhanced/test_stack.sh N`: robot 809N, map 819N, app
+518N), checked phone upright, phone sideways, tablet (`?touch=1` fakes a touch screen on a desktop browser) and laptop at
+100/125/150 %, both hands, dark and sunlight, in every state; 81 findings in round 1, fixed and re-checked over up to four rounds.
+Main rules that came out of it: STOP and its bar stay above every backdrop, banner and stick, and an open sheet ends before
+them; Size is capped where a layout would lose its room (sideways phone at least 320 px tall, a laptop window stays split);
+sizes that use `vw` divide by the zoom; the camera box never takes its size from the video frame; the tablet's STOP column
+keeps its x and width in every mode and is the widest thing in its bar; sunlight graphics and the focus ring reach 3:1.
+Drive sticks follow the joystick reference: rounded-square pad with direction ticks, two-level knob, centre ring amber while held.
+The last round also fixed a camera bug that was already in the old code: every link drop left the previous MJPEG stream
+open, and after about six drops the browser's per-host connection limit was full (NO LINK for good, STOP queued behind them);
+`CameraView` now closes the old stream. Sideways, the person-found toast waits while you drive so it never lands on the stick.
+Known limits: at 150 % on 360-375 px phones the map is small while driving; the people list shows about one card on short
+landscape tablets; keyboard driving does not move the on-screen knobs.
+
+Still to do from section 5: posture as icon + label, 17 px base text on phones, a slow pulse on a lying person (still under
+reduced motion), one icon stroke. Not checked: tablet layout, driving with sticks, real phones and gloves.
+
+**Room look for the LiDAR (2026-12-10), copied into `dashboard/` the same day** (old files in `backups/dashboard-src-2026-12-10-before-room-look/`; `dist/` rebuilt). `lidar_map.py` (both copies) adds `view.grid.top`:
+the highest point per 10 cm cell in cm above the floor (ceiling over 1.8 m left out); the robot pilot ignores it. The 2D map
+shades obstacles by that height (10 cm faint, 70 cm and up today's obstacle colour) and gives them a drop shadow, so desks and
+walls stand out from knee-high clutter; old map laptops without `top` draw as before. The 3D panel draws each 5 cm voxel as a
+block its true size on screen, the floor slate grey, things above it coloured by height (under ~40 cm blended toward the floor),
+with eye-dome lighting (depth-edge shading). About 10 ms per redraw in the panel. Checked on the 9 Dec lab map and the demo,
+dark and sunlight. The Go2 voxel map stops at about 1 m, so walls cannot be told from desks by height alone.

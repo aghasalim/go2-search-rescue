@@ -6,7 +6,7 @@ It reads the robot's foxglove_bridge (the same ws://ROBOT:8765 you open in Foxgl
   /odom                      robot pose -> start point, and where the camera was looking
   /perception/persons_json   yolo_person_node.py detections -> people on the map (camera bearing + LiDAR range)
 and serves a dashboard at http://localhost:8080 (iPad on the same Wi-Fi: http://<laptop-ip>:8080):
-2D map with the shortest tour start -> all people, plus a 3D point view. It never moves the dog.
+2D map with the rescue tour start -> all people (most need of help first, shortest within each), plus a 3D point view. It never moves the dog.
 
   pip install numpy "websockets>=12" rosbags
   python lidar_map.py --url ws://ROBOT:8765
@@ -39,9 +39,15 @@ ap.add_argument("--selftest", action="store_true")
 ap.add_argument("--demo", action="store_true", help="no robot: serve the selftest's two rooms with two people (a third after 30 s)")
 args = ap.parse_args()
 
-STEP_H, CLEAR_H = 0.15, 0.60  # above the floor: lower = walkable (Go2 climbs ~15 cm), higher = it fits under (tables)
+# above the floor: lower = walkable, higher = it fits under (tables). The Go2 voxel floor is 15-25 cm thick (LiDAR noise,
+# worst in rings 0.6-0.8 m around where the dog stood): 0.10 made those rings walls that fenced the dog in at the start
+# (10 Dec replays: Search done after 0.2 s, every person unreachable). 0.175 lies between voxel layers, so 0.20 m and up is an
+# obstacle: a lying body (0.2-0.25 m), bags, chair seats; a lone arm or leg on the floor no longer is
+STEP_H, CLEAR_H = 0.175, 0.60
 STOP = 1.0                    # path ends within this distance of a person
+FOOT = 0.2                    # m around base_link inside the dog's body: where it has stood is floor, whatever the map says
 MIN_HITS = 3                  # a detected person shows on the plan after this many frames (filters false positives)
+SEVERITY = {"standing": 0, "sitting": 1, "lying": 2}  # need of help = rescue order; "person" (posture unknown) counts as 1
 MERGE = 0.8                   # detections closer than this are the same person
 STALE_S = 10.0                # a detection seen in fewer than MIN_HITS frames is dropped after this long (passers-by, false hits)
 GROUND_MAX = 4.0              # "ground" range (camera angle only) beyond this is skipped: the dog's pitch makes it jump metres
@@ -55,7 +61,7 @@ OFF, M21 = 1 << 20, (1 << 21) - 1
 lock = threading.Lock()
 S = {"keys": np.zeros(0, np.int64), "voxel": args.voxel, "robot": None, "start": None, "people": [], "next_id": 1,
      "status": "starting", "topics": {}, "clouds": 0, "dets": 0, "last_cloud": 0.0, "cloud_frame": "",
-     "version": 0, "view": None}
+     "version": 0, "view": None, "trail": set()}  # trail: 10 cm cells the dog has stood on (odom)
 
 
 def pack(ijk):
@@ -102,6 +108,7 @@ def on_odom(msg):
     pose = [p.x, p.y, math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))]
     with lock:
         S["robot"] = pose
+        S["trail"].add((round(p.x, 1), round(p.y, 1)))
         if S["start"] is None:  # where the dog was put down = start point
             S["start"] = pose[:2]
             S["version"] += 1
@@ -188,7 +195,9 @@ def add_person(x, y, posture, score, how):
             n = min(p["hits"], 20)  # capped so the estimate keeps improving as the dog gets closer
             p["x"], p["y"] = (p["x"] * n + x) / (n + 1), (p["y"] * n + y) / (n + 1)
             p["hits"] += 1
-            p["posture"], p["score"], p["how"], p["t"] = posture, max(p["score"], score), how, time.time()
+            if posture != "person" or p["posture"] == "person":  # "posture unknown" (a close-up) keeps what was known
+                p["posture"] = posture
+            p["score"], p["how"], p["t"] = max(p["score"], score), how, time.time()
         else:
             S["people"].append({"id": S["next_id"], "x": x, "y": y, "posture": posture, "score": score,
                                 "hits": 1, "how": how, "t": time.time()})
@@ -248,8 +257,9 @@ def trace(prev, cell):
     return out[::-1]
 
 
-def build(keys, vox, people, start, robot):
-    """Occupancy grid from the voxels, then the shortest tour start -> every confirmed person."""
+def build(keys, vox, people, start, robot, trail=()):
+    """Occupancy grid from the voxels, then the rescue tour start -> every confirmed person: most need of help first
+    (SEVERITY), the shortest walk among the orders that keep that."""
     res = args.res
     xyz = unpack(keys, vox)
     floor = floor_of(xyz)
@@ -266,10 +276,23 @@ def build(keys, vox, people, start, robot):
     obst = np.zeros((ny, nx), bool)
     ob = (z > STEP_H) & (z < CLEAR_H)
     obst[iy[ob], ix[ob]] = True
+    # the dog's own footprint is floor: the 10 Dec map 104836 had a line of obstacle voxels through the start (a trail; the
+    # map never clears), and the dog, standing on it, could neither plan nor walk out (replay: 2 of 9 people reached, 4 % searched)
+    walked = np.zeros((ny, nx), bool)
+    for x, y in trail:
+        c, r = int((x - lo[0]) / res), int((y - lo[1]) / res)
+        if 0 <= r < ny and 0 <= c < nx:
+            walked[r, c] = True
+    walked = dilate(walked, int(round(FOOT / res)))
+    obst &= ~walked
+    seen |= walked
+    top = np.zeros((ny, nx), np.uint8)  # highest point per cell in cm above the floor (ceiling > 1.8 m left out): the dashboard's relief
+    lo_h = z < 1.8
+    np.maximum.at(top, (iy[lo_h], ix[lo_h]), np.clip(z[lo_h] * 100, 0, 255).astype(np.uint8))
     near = dilate(obst, int(round(args.robot_radius / res)))
     blocked = dilate(obst, int(round(HALF_WIDTH / res)))
     code = seen.astype(np.uint8)  # 0 not mapped, 1 free, 2 near obstacles, 3 blocked, 4 obstacle
-    code[near] = 2
+    code[near & seen] = 2  # only mapped floor: unmapped cells behind a wall are not floor near it (the AI searched there)
     code[blocked] = 3
     code[obst] = 4
 
@@ -316,12 +339,13 @@ def build(keys, vox, people, start, robot):
             def length(order):
                 legs = list(zip((-1,) + order[:-1], order))
                 return sum(D.get(l, math.inf) for l in legs)
+            sev = {k: SEVERITY.get(targets[k].get("posture"), 1) for k in ok}
             if len(ok) <= 7:
-                order = min(itertools.permutations(ok), key=length)
+                order = min(itertools.permutations(ok), key=lambda o: ([-sev[k] for k in o], length(o)))
             else:  # shortcut: greedy nearest-next for many people, exact order needs too many permutations
                 order, at, todo = [], -1, set(ok)
                 while todo:
-                    at = min(todo, key=lambda j: D.get((at, j), math.inf))
+                    at = min(todo, key=lambda j: (-sev[j], D.get((at, j), math.inf)))
                     order.append(at)
                     todo.remove(at)
                 order = tuple(order)
@@ -336,7 +360,7 @@ def build(keys, vox, people, start, robot):
                 plan["order"].append(targets[b]["id"])
             plan["path"], plan["total"] = path, round(sum(plan["legs"]), 2)
     return {"grid": {"w": nx, "h": ny, "res": res, "ox": float(lo[0]), "oy": float(lo[1]),
-                     "data": base64.b64encode(code.tobytes()).decode()},
+                     "data": base64.b64encode(code.tobytes()).decode(), "top": base64.b64encode(top.tobytes()).decode()},
             "floor": round(floor, 3), "start": [float(start[0]), float(start[1])], "plan": plan,
             "points": int(len(keys)), "people": people}
 
@@ -347,11 +371,11 @@ def planner_loop():
         with lock:
             sig = S["version"]
             keys, vox, start, robot = S["keys"], S["voxel"], S["start"], S["robot"]
-            people = [dict(p) for p in S["people"]]
+            people, trail = [dict(p) for p in S["people"]], list(S["trail"])
         if sig != last and len(keys):
             t = time.time()
             try:
-                view = build(keys, vox, people, start, robot)
+                view = build(keys, vox, people, start, robot, trail)
                 view["build_s"] = round(time.time() - t, 2)
             except Exception as e:  # keep serving the last good view
                 print("planning failed:", repr(e))
@@ -367,8 +391,9 @@ def save():
     os.makedirs(args.out, exist_ok=True)
     fn = os.path.join(args.out, time.strftime("map_%Y%m%d_%H%M%S"))
     with lock:
-        keys, vox, people, start = S["keys"], S["voxel"], [dict(p) for p in S["people"]], S["start"]
-    np.savez_compressed(fn + ".npz", keys=keys, voxel=vox, people=json.dumps(people), start=json.dumps(start))
+        keys, vox, people, start, trail = S["keys"], S["voxel"], [dict(p) for p in S["people"]], S["start"], sorted(S["trail"])
+    np.savez_compressed(fn + ".npz", keys=keys, voxel=vox, people=json.dumps(people), start=json.dumps(start),
+                        trail=np.array(trail, np.float32).reshape(-1, 2))
     xyz = unpack(keys, vox)
     with open(fn + ".ply", "wb") as f:
         f.write(f"ply\nformat binary_little_endian 1.0\nelement vertex {len(xyz)}\n"
@@ -383,6 +408,7 @@ def load(path):
     people = tidy(json.loads(str(z["people"])), math.inf)  # maps saved before 2026-12-09 still hold the duplicates
     with lock:
         S.update(keys=z["keys"], voxel=float(z["voxel"]), people=people, start=json.loads(str(z["start"])),
+                 trail={(round(float(x), 1), round(float(y), 1)) for x, y in z["trail"]} if "trail" in z.files else set(),
                  next_id=max([p["id"] for p in people], default=0) + 1, status=f"loaded {path}")
         S["version"] += 1
 
@@ -485,7 +511,8 @@ def command(c):
     elif op == "reset":  # new map from where the dog stands; the old one is saved first, so a stray tap loses nothing
         saved = save() if len(S["keys"]) else None
         with lock:
-            S.update(keys=np.zeros(0, np.int64), people=[], next_id=1, view=None, start=S["robot"][:2] if S["robot"] else None)
+            S.update(keys=np.zeros(0, np.int64), people=[], next_id=1, view=None, start=S["robot"][:2] if S["robot"] else None,
+                     trail=set())
             S["version"] += 1
         return {"saved": saved}
     with lock:
@@ -507,16 +534,17 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/":
+        path = self.path.split("?")[0]  # the dashboard sends ?t=ACCESS_WORD (checked by controller/server.py)
+        if path == "/":
             with open(HTML, "rb") as f:
                 self.send(f.read(), "text/html; charset=utf-8")
-        elif self.path == "/state":
+        elif path == "/state":
             with lock:
                 st = {k: S[k] for k in ("robot", "status", "topics", "clouds", "dets", "cloud_frame", "version")}
                 st["cloud_age"] = round(time.time() - S["last_cloud"], 1) if S["last_cloud"] else None
                 st["view"] = S["view"]
             self.send(json.dumps(st).encode(), "application/json")
-        elif self.path == "/cloud":
+        elif path == "/cloud":
             self.send(cloud_bytes(), "application/octet-stream")
         else:
             self.send_error(404)
@@ -541,7 +569,7 @@ def two_rooms(vox=0.05):
         wall += [[x, y, z] for y in np.arange(0, 4, vox) for x in (0.0, 7.95)]
         wall += [[4.0, y, z] for y in np.arange(0, 4, vox) if not 2.9 < y < 3.7]
     xyz = np.vstack([floor, wall]).astype(np.float32)
-    return np.unique(pack(np.floor(xyz / vox)))
+    return np.unique(pack(np.round(xyz / vox)))  # round, not floor: float error put whole rows of the grid in the cell below
 
 
 def demo():
@@ -570,6 +598,13 @@ def selftest():
     v = build(keys, vox, people, [1.0, 1.0], None)
     p = v["plan"]
     assert p["order"] == [2, 1], p["order"]
+    people[0]["posture"] = "lying"  # the far one needs help most: first, then the near one (posture unknown)
+    assert build(keys, vox, people, [1.0, 1.0], None)["plan"]["order"] == [1, 2]
+    post = np.unique(pack(np.round(np.array([[2.0, 2.0, z] for z in np.arange(0.2, 0.6, vox)], np.float32) / vox)))
+    g2 = lambda trail: build(np.union1d(keys, post), vox, [], [1.0, 1.0], None, trail)["grid"]
+    at = lambda g: [base64.b64decode(g["data"])[(int((2.0 - g["oy"]) / g["res"]) + dr) * g["w"] + int((2.0 - g["ox"]) / g["res"]) + dc]
+                    for dr in (-1, 0, 1) for dc in (-1, 0, 1)]  # the 3 x 3 cells around a 5 cm post
+    assert max(at(g2([]))) == 4 and max(at(g2([(2.0, 2.0)]))) == 1, "where the dog stood is floor"
     assert all(np.hypot(x - 4.0, y - 3.3) < 0.6 for x, y in p["path"] if abs(x - 4.0) < 0.06), "must pass the door"
     assert 0.3 < p["legs"][0] < 1.0 and 5.0 < p["legs"][1] < 8.0, p["legs"]  # ~0.5 m to stop, then via the door
     # people: drifted-together detections merge, stale one-offs go, hand-placed ones stay
@@ -583,6 +618,8 @@ def selftest():
     assert abs(got[0]["x"] - 0.05) < 1e-9, got[0]
     slab = np.c_[np.zeros((300, 2)), np.repeat([-0.025, 0.025, 0.075], 100)]  # 3-voxel-thick floor, as the Go2 gives
     assert abs(floor_of(slab) - 0.025) < 1e-6, floor_of(slab)
+    top = np.frombuffer(base64.b64decode(v["grid"]["top"]), np.uint8).reshape(v["grid"]["h"], v["grid"]["w"])
+    assert 90 <= top.max() <= 100 and top[15, 30] < 10, (top.max(), top[15, 30])  # 1 m walls, open floor in the room
     print("selftest ok:", p["order"], p["legs"], "build", v["grid"]["w"], "x", v["grid"]["h"])
 
 

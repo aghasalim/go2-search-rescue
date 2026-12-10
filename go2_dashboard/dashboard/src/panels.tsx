@@ -1,7 +1,10 @@
 // Pieces shared by the three layouts.
-import { useEffect, useRef, useState, type PointerEvent as PE, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as PE, type ReactNode } from 'react';
 import type { Dash, MapState, Person, Theme } from './types.ts';
-import { alertOf, clock, describe, LOW_BATTERY, modeOf, newPerson, type Mode, type Seen } from './logic.ts';
+import { alertOf, clock, describe, LOW_BATTERY, modeOf, newPerson, severity, type Mode, type Seen } from './logic.ts';
+
+/** The AI paused itself because a task ended (controller/pilot.py): say which. */
+const ENDED = new Set(['SEARCH_COMPLETE', 'STOP_AND_REPORT', 'AT_ENTRANCE', 'EXPLORED', 'READY', 'NO_ROUTE']); // said in the header while paused
 import { act, api, mapCmd } from './data.ts';
 import { input, onReset, resetSticks, stopNow } from './drive.ts';
 import { getPrefs, pointerRect, setPrefs } from './settings.ts';
@@ -15,18 +18,23 @@ export function headline(d: Dash): [string, string] {
     case 'nolink': return ['Reconnecting…', 'no answer from the robot'];
     case 'stopped': return ['Stopped', 'stays still until you choose'];
     case 'manual': return ['You are driving', 'AI paused'];
-    case 'paused': return ['AI paused', 'robot waits for you'];
+    case 'paused': return [ENDED.has(d.auto?.decision ?? '') ? describe(d.auto!.decision) : 'AI paused', 'robot waits for you'];
     case 'noai': return ['Drive by hand', 'no AI driver connected'];
-    default: return [describe(d.auto!.decision), `${d.auto!.decision} · ${clock(d.auto!.episode_s)}`];
+    default: {
+      const a = d.auto!, searched = a.searched != null ? ` · ${Math.round(a.searched * 100)}% searched` : '';
+      return [describe(a.decision), `${clock(a.episode_s)}${searched} · ${a.decision}`]; // clock first: a narrow bar cuts the code, not the time
+    }
   }
 }
 
-/** The two buttons beside STOP, by mode. While you drive, the right one opens the posture / motors-off menu. */
-export function sideButtons(m: Mode, onMore: () => void) {
+/** The two buttons beside STOP, by mode. While you drive, the right one opens the posture / motors-off menu.
+ *  Before a search and after one is done the left one is Start search (new map, entrance = where the dog stands). */
+export function sideButtons(m: Mode, onMore: () => void, decision = '') {
   const left = m === 'noai' ? null // no AI to pause or resume: STOP gets the room
     : m === 'auto' ? { label: 'Pause AI', cls: 'btn', on: act.pauseAI }
+    : m === 'paused' && (decision === 'READY' || decision === 'SEARCH_COMPLETE') ? { label: 'Start search', cls: 'btn go', on: act.startSearch }
     : { label: m === 'manual' ? 'Hand back to AI' : 'Resume AI', cls: 'btn go', on: act.resumeAI };
-  const right = m === 'manual' || m === 'noai' ? { label: 'Stand · Sit · More', cls: 'btn', on: onMore }
+  const right = m === 'manual' || m === 'noai' ? { label: 'Stand\u00a0· Sit\u00a0· More', cls: 'btn', on: onMore } // breaks after a dot, not before
     : { label: m === 'stopped' ? 'Drive by hand' : 'Take over', cls: 'btn', on: act.takeOver };
   return { left, right, off: m === 'nolink', leftOff: m === 'nolink' };
 }
@@ -79,21 +87,29 @@ export function StatusBar({ d, theme, onTheme, onSettings, children }:
       <span className={`mode ${m}`}>{MODE_LABEL[m]}</span>
       <span className="title" aria-live="polite"><b>{title}</b><small>{sub}</small></span>
       {children}
-      {bat != null && <Battery pct={bat} />}
+      {bat != null && d.link && <Battery pct={bat} />}
       <ThemeButton theme={theme} onTheme={onTheme} />
       <GearButton onClick={onSettings} />
     </header>
   );
 }
 
-/** MJPEG from the robot; reopens after an error or when the link comes back. Greyed with the last frame when the link is lost. */
+const onVisibility = (f: () => void) => (document.addEventListener('visibilitychange', f), () => document.removeEventListener('visibilitychange', f));
+
+/** MJPEG from the robot; reopens after an error or when the link comes back. Greyed with the last frame when the link is lost.
+ *  Closed while the page is hidden (another tab or app, screen locked): an old tab must not hold a stream and a connection. */
 export function CameraView({ d, children }: { d: Dash; children?: ReactNode }) {
-  const [retry, setRetry] = useState(0);
+  const hidden = useSyncExternalStore(onVisibility, () => document.hidden);
+  const [retry, setRetry] = useState(0), k = `${d.camKey}.${retry}.${hidden}`, img = useRef<HTMLImageElement>(null);
+  useEffect(() => { // a removed <img> keeps its MJPEG stream open: close it, or after a few link drops the browser's
+    const el = img.current; // per-host connection limit is full and every poll (STOP too) waits behind them
+    return () => { if (el) el.src = ''; };
+  }, [k]);
   return (
     <div className={`camera ${d.link ? '' : 'frozen'}`}>
-      <img key={`${d.camKey}.${retry}`} src={api(`/camera.mjpg?k=${d.camKey}.${retry}`)} alt="Robot front camera" draggable={false}
+      <img key={k} ref={img} src={hidden ? undefined : api(`/camera.mjpg?k=${k}`)} alt="Robot front camera" draggable={false}
         onError={() => d.link && setTimeout(() => setRetry((n) => n + 1), 2000)} />
-      {!d.link && <span className="chip" style={{ left: 10, top: 10 }}>Last frame · link lost</span>}
+      {!d.link && <span className="chip lastframe">Last frame · link lost</span>}
       {children}
     </div>
   );
@@ -105,8 +121,8 @@ export function StopButton() {
   return <button className="stop" onPointerDown={stopNow} onClick={(e) => e.detail === 0 && stopNow()}>STOP</button>;
 }
 
-export function Controls({ d, onMore, stick }: { d: Dash; onMore: () => void; stick?: ReactNode }) {
-  const { left, right, off, leftOff } = sideButtons(modeOf(d), onMore);
+export function Controls({ d, onMore, stick, stopLast = false }: { d: Dash; onMore: () => void; stick?: ReactNode; stopLast?: boolean }) {
+  const { left, right, off, leftOff } = sideButtons(modeOf(d), onMore, d.auto?.decision);
   if (stick) { // phone upright, driving by hand: stick under the thumb, STOP stays in the middle, the other buttons stack opposite
     return (
       <nav className="controls driving" aria-label="Robot controls">
@@ -122,14 +138,15 @@ export function Controls({ d, onMore, stick }: { d: Dash; onMore: () => void; st
   return (
     <nav className="controls" aria-label="Robot controls">
       {left ? <button className={left.cls} disabled={leftOff} onClick={left.on}>{left.label}</button> : <span aria-hidden="true" />}
-      <StopButton />
+      {!stopLast && <StopButton />}
       {right && <button className={right.cls} disabled={off} onClick={right.on}>{right.label}</button>}
+      {stopLast && <StopButton />}
     </nav>
   );
 }
 
 const name = (p: Person) => (p.posture === 'person' ? 'PERSON' : p.posture.toUpperCase());
-const away = (p: Seen) => (p.dist == null ? '' : `${p.dist.toFixed(1)} m`);
+const away = (p: Seen) => (p.dist == null ? '' : `${p.dist.toFixed(1)}\u00a0m`); // number and unit stay on one line
 
 export function Arrow({ bearing }: { bearing: number | null }) {
   if (bearing == null) return null;
@@ -146,7 +163,7 @@ export function Arrow({ bearing }: { bearing: number | null }) {
 export function PeoplePeek({ people, open, onToggle }: { people: Seen[]; open: boolean; onToggle: () => void }) {
   const top = people[0];
   return (
-    <button className={`peek ${top ? '' : 'none'}`} aria-expanded={open} aria-label={`People found: ${people.length}. ${open ? 'Close' : 'Open'} the list`} onClick={onToggle}>
+    <button className={`peek ${top ? `sev${severity(top)}` : 'none'}`} aria-expanded={open} aria-label={`People found: ${people.length}. ${open ? 'Close' : 'Open'} the list`} onClick={onToggle}>
       <span className="row">
         {top && <span className="badge">{people.length}</span>}
         <span style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
@@ -168,7 +185,7 @@ export function PeopleList({ people, off }: { people: Seen[]; off: boolean }) {
       <h2>People found · {people.length}</h2>
       {people.length === 0 && <small>None yet. The detector adds people here as the robot finds them.</small>}
       {people.map((p, i) => (
-        <div key={p.id} className={`person ${i === 0 && p.posture === 'lying' ? 'priority' : ''}`}>
+        <div key={p.id} className={`person sev${severity(p)} ${i === 0 && p.posture === 'lying' ? 'priority' : ''}`}>
           <span className="badge">{p.id}</span>
           <span><b>{name(p)}</b><small>{p.dist != null ? `${away(p)} away` : p.how === 'manual' ? 'added by hand' : `seen ${p.hits} times`}</small></span>
           {!off && <button className={`btn ${i === 0 ? 'person' : ''}`} onClick={() => act.goTo(p.id)}>Send robot</button>}
@@ -180,7 +197,7 @@ export function PeopleList({ people, off }: { people: Seen[]; off: boolean }) {
 
 /** Orders that don't need a person. "Explore a spot" waits for a tap on the map. */
 export function Orders({ off, onExplore }: { off: boolean; onExplore: () => void }) {
-  if (off) return <small className="offnote">Sending the robot somewhere needs the AI driver. Until then, drive it by hand.</small>;
+  if (off) return <small className="offnote">Orders need the link to the robot and the AI driver. Without the AI you can still drive by hand.</small>;
   return (
     <div className="orders">
       <button className="btn" disabled={off} onClick={act.returnHome}>Return to entrance</button>
@@ -289,11 +306,11 @@ export function Stick({ kind, label, float = false }: { kind: 'move' | 'turn' | 
 }
 
 /** Needs a 1 s hold (motors off drops a standing dog), as controller/index.html. */
-export function HoldButton({ onFire, children }: { onFire: () => void; children: ReactNode }) {
+export function HoldButton({ onFire, disabled = false, children }: { onFire: () => void; disabled?: boolean; children: ReactNode }) {
   const [holding, setHolding] = useState(false), t = useRef(0);
   const cancel = () => { clearTimeout(t.current); setHolding(false); };
   return (
-    <button className={`btn danger ${holding ? 'holding' : ''}`} onPointerUp={cancel} onPointerLeave={cancel} onPointerCancel={cancel}
+    <button className={`btn danger ${holding ? 'holding' : ''}`} disabled={disabled} onPointerUp={cancel} onPointerLeave={cancel} onPointerCancel={cancel}
       onPointerDown={() => { setHolding(true); t.current = window.setTimeout(() => { setHolding(false); onFire(); }, 1000); }}>
       <i aria-hidden="true" />{children}
     </button>
@@ -331,13 +348,13 @@ export function MapMenu({ map, bar = false }: { map: MapState; bar?: boolean }) 
 }
 
 /** Postures, motors off and max speed: in the More sheet, and always on screen as the tablet's Robot tile. */
-export function RobotActions({ onDone }: { onDone?: () => void }) {
+export function RobotActions({ onDone, off = false }: { onDone?: () => void; off?: boolean }) {
   const speed = getPrefs().speed; // the App re-renders on every prefs change
   return (
     <>
       <div className="grid">
-        {POSTURES.map(([name, label]) => <button key={name} className="btn" onClick={() => act.action(name)}>{label}</button>)}
-        <HoldButton onFire={() => { resetSticks(); act.action('damp'); onDone?.(); }}>Hold 1 s: motors off</HoldButton>
+        {POSTURES.map(([name, label]) => <button key={name} className="btn" disabled={off} onClick={() => act.action(name)}>{label}</button>)}
+        <HoldButton disabled={off} onFire={() => { resetSticks(); act.action('damp'); onDone?.(); }}>Hold 1&nbsp;s: motors off</HoldButton>
       </div>
       <label className="speed">Max speed
         <input type="range" min="0.1" max="1" step="0.05" value={speed} onChange={(e) => setPrefs({ speed: +e.target.value })} />
@@ -350,11 +367,10 @@ export function RobotActions({ onDone }: { onDone?: () => void }) {
 export function ActionsMenu({ map, onClose }: { map: MapState; onClose: () => void }) {
   return (
     <div className="menu-back" onClick={onClose}>
-      <div className="menu" role="dialog" aria-label="Robot actions" onClick={(e) => e.stopPropagation()}>
-        <h2>Robot</h2>
+      <div className="menu" role="dialog" aria-modal="true" aria-label="Robot actions" onClick={(e) => e.stopPropagation()}>
+        <div className="sethead"><span><h2>Robot</h2></span><button className="btn" autoFocus onClick={onClose}>Close</button></div>
         <RobotActions onDone={onClose} />
         <MapMenu map={map} />
-        <button className="btn" onClick={onClose}>Close</button>
       </div>
     </div>
   );
@@ -376,24 +392,28 @@ export function beep(hz = 880) {
 }
 
 export function AlertBanner({ d }: { d: Dash }) {
-  const k = alertOf(d), stuck = Math.round(d.auto?.stuck_s ?? 0);
+  const k = alertOf(d), stuck = Math.floor(d.auto?.stuck_s ?? 0); // floor: 'Slowing … 10 s' never shows before the stuck alert
   if (k === 'nolink') {
     return <div role="alert" className="alert bad"><span><b>Link lost · reconnecting</b>
-      <small>The robot stops by itself 0.5 s after losing you. Controls come back with the link.</small></span></div>;
+      <small>The robot stops by itself 0.5&nbsp;s after losing you. Controls come back with the link.</small></span></div>;
+  }
+  if (d.refused) {
+    return <div role="alert" className="alert warn"><span><b>Order not taken</b>
+      <small>No answer from the robot, or it turned the order down (person no longer on the map?). Try again.</small></span></div>;
   }
   if (k === 'stopped') {
     return <div role="alert" className="alert card"><span><b>Robot stopped</b>
       <small>It stays still until you press Resume AI or Drive by hand.</small></span></div>;
   }
   if (k === 'stuck') {
-    return <div role="alert" className="alert warn"><span><b>Robot stuck · {stuck} s</b><small>No progress on {d.auto?.decision}</small></span>
+    return <div role="alert" className="alert warn"><span><b>Robot stuck · {stuck}&nbsp;s</b><small>No progress while {d.auto ? describe(d.auto.decision).toLowerCase() : 'exploring'}</small></span>
       <button className="btn ink" onClick={act.takeOver}>Take over</button></div>;
   }
   if (k === 'battery') {
     return <div role="alert" className="alert warn"><span><b>Battery {d.ctrl.robot.battery}%</b><small>Time to bring it back</small></span>
       <button className="btn ink" onClick={act.returnHome}>Return to entrance</button></div>;
   }
-  if (k === 'slowing') return <div role="status" className="alert calm">Slowing: no progress for {stuck} s</div>;
+  if (k === 'slowing') return <div role="status" className="alert calm">Slowing: no progress for {stuck}&nbsp;s</div>;
   return null;
 }
 
@@ -421,7 +441,7 @@ export function useNewPerson(people: Person[], ready: boolean): [Person | null, 
 export function FoundToast({ p, people, off, onClose }: { p: Person; people: Seen[]; off: boolean; onClose: () => void }) {
   const s = people.find((q) => q.id === p.id);
   return (
-    <div role="alert" className="alert found">
+    <div role="alert" className={`alert found sev${severity(p)}`}>
       <span className="badge">{p.id}</span>
       <span><b>Person found · {name(p)}</b><small>{s?.dist != null ? `${s.dist.toFixed(1)} m from the robot` : 'on the map'}</small></span>
       <button className="btn person" disabled={off} onClick={() => { void act.goTo(p.id); onClose(); }}>Send robot</button>

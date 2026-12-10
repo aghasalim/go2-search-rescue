@@ -84,6 +84,11 @@ export function newPerson(people: Person[], seen: Set<number>): Person | undefin
 const ACTIONS: Record<string, string> = {
   APPROACH_PERSON: 'Approaching a person', STOP_AND_REPORT: 'Reporting a person',
   RETURN_TO_ENTRANCE: 'Returning to entrance', TURN_LEFT_45: 'Turning left', TURN_RIGHT_45: 'Turning right',
+  // controller/pilot.py
+  READY: 'Ready: dog at the entrance, press Start search', SEARCH: 'Searching', EXPLORE_HERE: 'Going to the tapped spot',
+  EXPLORED: 'At the tapped spot', AT_ENTRANCE: 'At the entrance', NO_MAP_POSITION: 'Waiting for the map position',
+  SEARCH_COMPLETE: 'Search done: back at the entrance',
+  NO_ROUTE: 'No way through: drive closer by hand',
 };
 
 /** SmolVLA action name -> words for the status bar. */
@@ -106,9 +111,14 @@ export function relative(p: { x: number; y: number }, robot: [number, number, nu
 
 export type Seen = Person & { dist: number | null; bearing: number | null };
 
-/** People lying first (they matter most), then nearest first. */
+/** Need of help, as perception/lidar_map.py SEVERITY (its rescue order): standing 0, sitting 1, lying 2; unknown 1. */
+export const severity = (p: { posture: string }): 0 | 1 | 2 => (p.posture === 'lying' ? 2 : p.posture === 'standing' ? 0 : 1);
+/** People colour per severity on the map canvas; styles.css .sev1/.sev2 set the same for the rest of the UI. */
+export const HELP = ['#ffd23f', '#ff8a1f', '#ff3b30'];
+
+/** Most need of help first (lying, sitting, standing), then nearest first. */
 export function rankPeople(people: Person[], robot: [number, number, number] | null): Seen[] {
   return people
     .map((p) => ({ ...p, ...(robot ? relative(p, robot) : { dist: null, bearing: null }) }))
-    .sort((a, b) => Number(b.posture === 'lying') - Number(a.posture === 'lying') || (a.dist ?? 1e9) - (b.dist ?? 1e9));
+    .sort((a, b) => severity(b) - severity(a) || (a.dist ?? 1e9) - (b.dist ?? 1e9));
 }

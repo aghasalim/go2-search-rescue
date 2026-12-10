@@ -29,7 +29,7 @@ MAX_V, MAX_W = 1.0, 1.5   # hard caps in m/s and rad/s, whatever the page sends
 WATCHDOG_S = 0.5          # no /cmd for this long while moving -> stop (phone locked, Wi-Fi drop, tab closed)
 ACTIONS = {"stop", "resume", "damp", "stand_up", "lie_down", "recovery", "sit", "hello"}
 LATCHING = {"stop", "damp"}  # these block driving until "resume"
-AUTO_OPS = {"pause", "resume", "manual", "goto_person", "return_to_entrance", "explore"}  # orders for the SmolVLA runner
+AUTO_OPS = {"pause", "resume", "start", "manual", "goto_person", "return_to_entrance", "explore"}  # orders for the SmolVLA runner
 
 
 class Robot:

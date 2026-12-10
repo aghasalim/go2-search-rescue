@@ -55,8 +55,8 @@ export function SettingsSheet({ d, layout, focus, onClose }: { d: Dash; layout: 
         <Check ok={!!d.map.view} name="LiDAR map" detail={d.map.view ? d.map.status : d.map.status} />
         <Check ok={(d.map.dets ?? 0) > 0} name="Person detector" detail={d.map.dets != null ? `${d.map.dets} messages on the map laptop` : 'unknown (no map laptop)'} />
       </ul>
-      <label className="field">Map laptop address
-        <input type="url" inputMode="url" placeholder="http://192.168.12.20:8081" value={map} onChange={(e) => setMap(e.target.value)} />
+      <label className="field">Map laptop address (empty: through the robot server)
+        <input type="url" inputMode="url" placeholder="empty, or http://192.168.12.20:8081" value={map} onChange={(e) => setMap(e.target.value)} />
       </label>
       <label className="field">Access word (server.py --token)
         <input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
@@ -67,10 +67,10 @@ export function SettingsSheet({ d, layout, focus, onClose }: { d: Dash; layout: 
 
   return (
     <div className="menu-back" onClick={onClose}>
-      <div className="menu settings" role="dialog" aria-label="Customize" onClick={(e) => e.stopPropagation()}>
+      <div className="menu settings" role="dialog" aria-modal="true" aria-label="Customize" onClick={(e) => e.stopPropagation()}>
         <div className="sethead">
           <span><h2>Customize</h2><small>Layout saved for {SHAPE[layout]}</small></span>
-          <button className="btn" onClick={onClose}>Done</button>
+          <button className="btn" autoFocus onClick={onClose}>Done</button>
         </div>
         {focus === 'connection' && connection}
 
@@ -106,7 +106,7 @@ export function SettingsSheet({ d, layout, focus, onClose }: { d: Dash; layout: 
           <Seg label="Theme" value={p.theme} options={[['dark', 'Dark'], ['sunlight', 'Sunlight']]} onChange={(v) => setPrefs({ theme: v })} />
           <Seg label="Size" value={p.scale} options={[[1, '100%'], [1.25, '125%'], [1.5, '150%']]} onChange={(v) => setPrefs({ scale: v })} />
           <Seg label="Hand" value={p.hand} options={[['right', 'Right'], ['left', 'Left']]} onChange={(v) => setPrefs({ hand: v })} />
-          <Seg label="Sticks (sideways, tablet)" value={p.sticks} options={[['two', 'Two'], ['one', 'One-hand']]} onChange={(v) => setPrefs({ sticks: v })} />
+          <Seg label="Sticks" value={p.sticks} options={[['two', 'Two'], ['one', 'One-hand']]} onChange={(v) => setPrefs({ sticks: v })} />
           <Seg label="Alert sound" value={p.sound} options={[[true, 'On'], [false, 'Off']]} onChange={(v) => setPrefs({ sound: v })} />
           <label className="setrow speed"><span>Max manual speed</span>
             <input type="range" min="0.1" max="1" step="0.05" value={p.speed} onChange={(e) => setPrefs({ speed: +e.target.value })} />

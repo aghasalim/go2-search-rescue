@@ -22,7 +22,8 @@ export type LayoutPrefs = {
   panels: { people: boolean; near: boolean; log: boolean; cloud: boolean };
 };
 
-const DEF: Prefs = { theme: 'dark', scale: 1, hand: 'right', sticks: 'two', speed: 0.4, sound: true };
+const DEF: Prefs = { theme: 'dark', scale: screen.width >= 1920 ? 1.25 : 1, // big monitors start at 125 %; a saved choice wins
+   hand: 'right', sticks: 'two', speed: 0.4, sound: true };
 const DEF_LAYOUT: LayoutPrefs = { preset: 'both', first: 'camera', pip: 'tr', split: 0.62, panels: { people: true, near: true, log: false, cloud: false } };
 
 function load<T extends object>(key: string, def: T): T {
@@ -46,6 +47,8 @@ const changed = () => { version++; listeners.forEach((l) => l()); };
 const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
 
 export const getPrefs = () => prefs;
+/** The Size actually applied (App may cap it so a layout keeps its room); falls back to the setting. */
+export const appZoom = () => parseFloat(document.documentElement.style.getPropertyValue('--zoom')) || prefs.scale;
 export function setPrefs(p: Partial<Prefs>) {
   prefs = { ...prefs, ...p };
   localStorage.setItem('go2.prefs', JSON.stringify(prefs));

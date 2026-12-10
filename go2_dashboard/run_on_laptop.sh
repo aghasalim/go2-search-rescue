@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # This dashboard on the lab Go2, everything in Docker on this Mac, nothing on the robot. Runs ../go2_laptop_test/run_all_on_laptop.sh:
-# YOLO detector + controller (RosRobot, serves dashboard/dist at /dash/) + LiDAR map. No SmolVLA yet: the dashboard shows NO AI, drive by hand.
-#   bash run_on_laptop.sh             # builds dashboard/dist the first time, prints the NEW DASHBOARD URL; Ctrl+C stops all three
+# YOLO detector + controller (RosRobot, serves dashboard/dist at /dash/ and the map at /map/, runs the AI pilot) + LiDAR map.
+# The AI waits for "Start search" on the dashboard (dog at the entrance); STOP, Pause AI or a stick move take it over. Optional SmolVLA: go2_laptop_test/ai/.
+#   bash run_on_laptop.sh             # builds dashboard/dist the first time, prints the DASHBOARD URL; Ctrl+C stops all three
 #   DOMAIN=99 bash run_on_laptop.sh   # dry run on another ROS domain, nothing reaches the dog
 #   bash run_on_laptop.sh stop        # clean stop of containers left running
 # Changed dashboard/src? Rebuild: cd dashboard && npm run build (the running controller serves the new files at once).

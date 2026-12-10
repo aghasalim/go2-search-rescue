@@ -36,8 +36,10 @@ const ranked = rankPeople([
   { id: 1, x: 1, y: 0, posture: 'sitting', hits: 3, how: 'lidar' },
   { id: 2, x: 9, y: 0, posture: 'lying', hits: 3, how: 'lidar' },
   { id: 3, x: 5, y: 0, posture: 'lying', hits: 3, how: 'lidar' },
+  { id: 4, x: 0.5, y: 0, posture: 'standing', hits: 3, how: 'lidar' },
+  { id: 5, x: 7, y: 0, posture: 'person', hits: 3, how: 'lidar' },
 ], [0, 0, 0]);
-assert.deepEqual(ranked.map((p) => p.id), [3, 2, 1]);
+assert.deepEqual(ranked.map((p) => p.id), [3, 2, 1, 5, 4]); // lying, sitting / unknown, standing; nearest first in each
 
 // modes and alerts
 const ctrl = (stopped = false, battery: number | null = 80): ControllerState => ({ stopped, moving: false, robot: { link: 'ok', posture: '', battery } });

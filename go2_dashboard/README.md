@@ -48,9 +48,38 @@ bash run_on_laptop.sh           # YOLO detector + controller + LiDAR map, 3 cont
 DOMAIN=99 bash run_on_laptop.sh # dry run: another ROS domain, nothing reaches the dog
 ```
 It builds `dashboard/dist` the first time, then runs `go2_laptop_test/run_all_on_laptop.sh`. Its controller (`RosRobot`,
-the one that drives the lab dog) serves this dashboard at `/dash/`; the map comes from its `lidar_map.py` on port 8081.
-Open the `NEW DASHBOARD:` URL it prints (`http://MAC:8080/dash/?t=TOKEN&map=http://MAC:8081`) on the laptop or a phone.
-**No SmolVLA yet**: the header says NO AI ("AI driver not reachable, you can still drive by hand"); the AI buttons do nothing.
+the one that drives the lab dog) serves this dashboard at `/dash/` and passes its map (`lidar_map.py`, port 8081) on at `/map/`.
+Open the `DASHBOARD:` link it prints (`http://MAC:8080/dash/?t=WORD`, the `.local` one, or its QR code after
+`brew install qrencode`). The access word is kept in `go2_laptop_test/.access_word`, so a device that opened the link once
+only needs `http://MAC:8080/dash/`. iPad: open it, then Share › Add to Home Screen for full screen (type the word once there).
+Steady link: keep the iPad on the same Wi-Fi as the Mac (the robot's network), and use one tab or the Home Screen icon
+(every QR scan opens a new Safari tab; each open page streams the camera, hidden ones pause it). The controller keeps
+connections open (HTTP keep-alive) and the page shows "link lost" only after 3 s without an answer; the robot still
+stops on its own 0.5 s after the sticks go quiet. Measured 2026-12-10: the robot's 3D cloud (/go2_01/points, 0.41 MB 8x/s,
+26 Mbit/s) filled the Wi-Fi and the iPad's pings took up to 1.9 s, so the map now takes one cloud a second
+(`lidar_map.py --cloud-every`, 0 = all). `bash go2_laptop_test/tools/net_check.sh` (while it runs) shows the Wi-Fi load and delays.
+
+**AI pilot** (`go2_laptop_test/controller/pilot.py`, inside the controller on the Mac; nothing runs on the robot). It does
+nothing until you put it at the entrance and press **Start search** (shown before a search and after one is done: new map,
+entrance = where the dog stands, the old map is saved first; after a pause the same button is **Resume AI**). Then it searches the room: it drives along paths planned on the LiDAR map (around
+desks) to the floor its camera has not seen yet, and into space the LiDAR has not mapped yet (behind desks, through
+open doors), so it needs no map made by hand first. A person the detector calls lying: it walks up, stands 3 s to report, and
+searches on. Once the camera has seen all the floor the dog can reach, it walks back to the entrance and pauses ("Search
+done: back at the entrance"); the map draws the rescue walk from the entrance (E) past every person, most need of help
+first (lying, then sitting or posture unknown, then standing), the shortest walk within that, each with a small badge
+giving its place in that walk. People are coloured by need of help: yellow standing, orange sitting, red lying. The header shows how much of the reachable floor is searched. **Send robot** (to a
+person), **Return to entrance** and **Explore a spot** also follow a planned path; held within 1 m of the spot for 3 s counts as there, and 12 s without getting anywhere ends the order ("No way through"). An order the robot does not answer within 5 s or turns down shows "Order not taken". Always 0.3 m/s at most; walking stops
+0.5 m from the body centre (~15 cm from the nose) to anything in its path, things beside the path (door frames) do not count.
+Its LiDAR sense: the live scan plus the 3D map's obstacles within 1.5 m (the map counts anything from 20 cm up: a lying
+body, bags, chair seats; lower, the Go2's floor is too noisy, and 10 cm turned floor rings around the start into walls; where
+the dog has stood is always floor); half speed with something close beside the path, slow turns with anything within 45 cm of
+the body (it sweeps around when turning); routes keep 30 cm from obstacles (it never plans through a gap it could not walk) and go around what the LiDAR sees right now (a
+person walking by), planning again as soon as it is held up. A spot it cannot reach in 6 s is skipped and stays uncoloured.
+Taking over always works, because only the controller drives the dog and the AI just asks it: **STOP** (stops; AI paused
+until Resume AI), **Pause AI**, **Take over** or any stick/key move (MANUAL until Hand back to AI), any posture button.
+`NO_AI=1 bash run_on_laptop.sh` leaves the AI out (NO AI, drive by hand).
+**SmolVLA** (optional, suggests the search moves only while there is no LiDAR map; with a map the pilot's own search wins,
+because SmolVLA sees one frame and remembers nothing, so it cannot finish a room): `go2_laptop_test/ai/smolvla_driver.py`, native on the Mac, see its header.
 `controller/server.py` and `perception/lidar_map.py` in this folder stay the stubs for the demo in section 3.
 
 **Making a LiDAR map** (from the phone, while the three containers run): put the dog at the entrance, open
@@ -59,7 +88,7 @@ slowly through the rooms and turn it on the spot now and then, then **Save map**
 (`map_*.npz`, and `.ply` for CloudCompare / MeshLab / Blender); Ctrl+C in the terminal saves one too. **Clear people** drops
 the detector's people (e.g. students walking past), not the ones placed by hand. Look at a saved map without the robot:
 `bash go2_laptop_test/perception/run_map_on_laptop.sh --load lidar_maps/map_....npz`.
-The map is the robot's own LiDAR cloud (`/go2_01/points`, odom frame) merged into 5 cm voxels; 15-60 cm above the floor =
+The map is the robot's own LiDAR cloud (`/go2_01/points`, odom frame) merged into 5 cm voxels; 10-60 cm above the floor =
 obstacle. Odometry drift is not corrected (no loop closure), so keep a session to a few rooms.
 
 
