@@ -1,0 +1,5 @@
+# pip packages for the detector inside a ROS 2 Humble container (Ubuntu 22.04, Python 3.10).
+# numpy must stay < 2: ROS Humble's message libraries are built against numpy 1.x.
+numpy<2
+opencv-python-headless<4.12
+ultralytics>=8.3.0
