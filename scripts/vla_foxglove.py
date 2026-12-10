@@ -41,12 +41,12 @@ class Robot:
     def __init__(self, ws, ns):
         self.ws, self.ns = ws, ns
         self.codec = av.CodecContext.create("h264", "r")
-        self.frame = self.scan = None
+        self.frame = self.scan = self.odom = None      # odom: (x, y, yaw) from the dog's own legs + IMU
         self.frame_t = self.scan_t = 0.0
         self.subs, self.dec = {}, {}
 
     async def setup(self, drive):
-        want = {f"{self.ns}/camera/video/h264", f"{self.ns}/scan"}
+        want = {f"{self.ns}/camera/video/h264", f"{self.ns}/scan", f"{self.ns}/odom"}
         while len(self.subs) < len(want):
             m = await self.ws.recv()
             if isinstance(m, bytes):
@@ -74,6 +74,10 @@ class Robot:
             msg = self.dec[sid](m[13:])
             if self.subs[sid].endswith("/scan"):
                 self.scan, self.scan_t = msg, time.monotonic()
+                continue
+            if self.subs[sid].endswith("/odom"):
+                p, q = msg.pose.pose.position, msg.pose.pose.orientation
+                self.odom = np.array([p.x, p.y, math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))])
                 continue
             try:
                 for p in self.codec.parse(bytes(msg.data)):

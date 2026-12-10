@@ -9,6 +9,7 @@ teacher's fine-tuning): its first N layers give exactly the teacher's keys and v
 layers and the projections learn to make up for the missing ones. Every step the student is trained with the
 flow-matching loss on the teacher's own action chunk (weight --alpha) and on the recorded label (1 - alpha).
 --alpha 0 trains on labels only (the same small model without a teacher); --steps 0 saves the cut model untrained.
+--init continues training an earlier student (e.g. more steps for the 2-layer one).
 The output folder loads like any LeRobot checkpoint, so scripts/optimize_bench.py measures it.
 """
 import argparse
@@ -46,6 +47,7 @@ def main():
     ap.add_argument("--repo-id", default="go2/scan_v1")
     ap.add_argument("--episodes", default=",".join(map(str, range(20))))
     ap.add_argument("--layers", type=int, default=8)
+    ap.add_argument("--init", help="continue from this student checkpoint instead of cutting the teacher")
     ap.add_argument("--steps", type=int, default=3000)
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--lr", type=float, default=1e-4)
@@ -56,6 +58,11 @@ def main():
 
     teacher = SmolVLAPolicy.from_pretrained(a.teacher).to("cuda").float()
     student = shrink(copy.deepcopy(teacher), a.layers)  # copies the teacher's trainable flags (VLM frozen)
+    if a.init:                                          # same structure, the student's trained weights
+        init = SmolVLAPolicy.from_pretrained(a.init).to("cuda").float()
+        assert init.config.num_expert_layers == a.layers, (init.config.num_expert_layers, a.layers)
+        student.load_state_dict(init.state_dict())
+        del init
     teacher.requires_grad_(False)
     teacher.train(False)
     pre, _ = make_pre_post_processors(teacher.config, pretrained_path=a.teacher)

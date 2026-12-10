@@ -20,6 +20,8 @@ import glob
 import os
 
 import av
+import math
+
 import numpy as np
 from mcap.reader import make_reader
 from mcap_ros2.decoder import DecoderFactory
@@ -38,10 +40,12 @@ def hold_sample(times, values, ticks, hold, default):
     return out
 
 
-def icp2d(src, dst, iters=25, max_d=0.3):
-    """Rigid 2-D transform that maps src points onto dst: (dx, dy, dtheta, inlier fraction)."""
+def icp2d(src, dst, iters=25, max_d=0.3, init=(0.0, 0.0, 0.0)):
+    """Rigid 2-D transform that maps src points onto dst: (dx, dy, dtheta, inlier fraction).
+    init: starting guess (e.g. from the robot's odometry), so big turns between scans still converge."""
     from scipy.spatial import cKDTree
-    tree, R, t, frac = cKDTree(dst), np.eye(2), np.zeros(2), 0.0
+    c, s = math.cos(init[2]), math.sin(init[2])
+    tree, R, t, frac = cKDTree(dst), np.array([[c, -s], [s, c]]), np.array(init[:2], float), 0.0
     for _ in range(iters):
         p = src @ R.T + t
         d, i = tree.query(p)
