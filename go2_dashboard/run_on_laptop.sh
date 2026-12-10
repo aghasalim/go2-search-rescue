@@ -19,9 +19,11 @@ if [ "$1" != stop ] && { [ ! -f dashboard/dist/index.html ] || [ -n "$(find dash
     sh -c "npm ci --no-audit --no-fund --loglevel=error && npm run build && chown -R $(id -u):$(id -g) dist"
 fi
 if [ "$1" = demo ]; then   # one container, no ROS: the controller is standard-library Python, the demo map needs numpy
-  echo "DEMO, no robot: http://localhost:8080/dash/?t=demo   (a phone on the same Wi-Fi: http://<this laptop's IP>:8080/dash/?t=demo)"
+  # HOST_IP: the links it prints (else the container's own address); --out: Start search saves the old map first,
+  # and /kit is read-only, so demo saves go to the container and are gone when it stops
+  echo "DEMO, no robot: starting. Open the 'New dashboard' link below once it appears (a phone on the same Wi-Fi: http://<this laptop's IP>:8080/dash/?t=demo)"
   exec docker run ${DOCKER_TTY:--it} --rm --name go2rescue-dashboard-demo -p 8080:8080 -v "$PWD/../go2_laptop_test:/kit:ro" \
-    -v "$PWD/dashboard/dist:/dash:ro" -e DASH_DIST=/dash -e PYTHONDONTWRITEBYTECODE=1 -w /kit python:3.12-slim sh -c \
-    'pip install -q --root-user-action=ignore numpy && { python3 perception/lidar_map.py --load demo/demo_map.npz --port 8081 & exec python3 controller/server.py --token demo; }'
+    -v "$PWD/dashboard/dist:/dash:ro" -e DASH_DIST=/dash -e HOST_IP=localhost -e PYTHONDONTWRITEBYTECODE=1 -w /kit python:3.12-slim sh -c \
+    'pip install -q --root-user-action=ignore numpy && { python3 perception/lidar_map.py --load demo/demo_map.npz --port 8081 --out /tmp/lidar_maps & exec python3 controller/server.py --token demo; }'
 fi
 DASH=1 exec bash ../go2_laptop_test/run_all_on_laptop.sh "$@"   # DASH=1: print only this dashboard's URL, not the old /all page
