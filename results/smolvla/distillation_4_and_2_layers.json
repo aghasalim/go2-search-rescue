@@ -14,7 +14,7 @@
    0.065,
    0.416
   ],
-  "student": "first N of 16 VLM and expert layers, VLM frozen, 3000 steps on episodes 0-19, same recipe as distill_scan_v1.json"
+  "student": "first N of 16 VLM and expert layers, VLM frozen, 3000 steps on episodes 0-19, same recipe as distillation_8_layers.json"
  },
  "models": {
   "student4_distill": {

@@ -1,0 +1,52 @@
+{
+ "meta": {
+  "checkpoint": "smolvla_go2_scan_v1",
+  "frames": 60,
+  "torch": "2.15.0",
+  "half": "fp16",
+  "layers": 16,
+  "gpu": "mps (arm arm64)"
+ },
+ "rows": [
+  {
+   "variant": "fp32 baseline",
+   "flow_steps": 10,
+   "weights_MB": 1800.2,
+   "diff_to_baseline": 0.0,
+   "latency_ms_median": 269.9,
+   "latency_ms_p90": 273.2,
+   "chunks_per_s": 3.7,
+   "extra_gpu_GB": null
+  },
+  {
+   "variant": "fp32 + 3 flow steps",
+   "flow_steps": 3,
+   "weights_MB": 1800.2,
+   "diff_to_baseline": 0.0261,
+   "latency_ms_median": 162.6,
+   "latency_ms_p90": 163.7,
+   "chunks_per_s": 6.2,
+   "extra_gpu_GB": null
+  },
+  {
+   "variant": "bf16 weights + 3 flow steps",
+   "flow_steps": 3,
+   "weights_MB": 900.1,
+   "diff_to_baseline": 0.0261,
+   "latency_ms_median": 167.6,
+   "latency_ms_p90": 174.5,
+   "chunks_per_s": 6.0,
+   "extra_gpu_GB": null
+  },
+  {
+   "variant": "bf16 + 3 steps + compile",
+   "flow_steps": 3,
+   "weights_MB": 1800.2,
+   "diff_to_baseline": 0.0658,
+   "latency_ms_median": 167.7,
+   "latency_ms_p90": 184.9,
+   "chunks_per_s": 6.0,
+   "extra_gpu_GB": null
+  }
+ ]
+}

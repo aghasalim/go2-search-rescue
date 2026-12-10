@@ -48,14 +48,14 @@ It rebuilds the dashboard by itself after a pull that changed it. With the robot
 ## Status (4 December 2026)
 
 - **Kubeflow is ready.** Shared workspace "Go2 robotics" (namespace `shared-go2`, notebook `go2-vla-gpu`) until 18 December 23:59: one H200 MIG slice (1g.18gb, 18 GB), 20 GB storage, PyTorch 2.12 with CUDA 13 and LeRobot 0.7. TensorRT is not installed yet. The notebook is reached through the browser only, not from the robot network.
-- **SmolVLA zero-shot baseline** on that slice: 450M parameters, 135 ms median / 139 ms p90 for one 50-step action chunk (fp32, batch 1), 1.0 GB peak GPU memory. See [`results/smolvla/`](results/smolvla/smolvla_base_baseline.txt) and [`scripts/smolvla_probe.py`](scripts/smolvla_probe.py).
+- **SmolVLA zero-shot baseline** on that slice: 450M parameters, 135 ms median / 139 ms p90 for one 50-step action chunk (fp32, batch 1), 1.0 GB peak GPU memory. See [`results/smolvla/`](results/smolvla/pretrained_smolvla_speed.txt) and [`scripts/smolvla_probe.py`](scripts/smolvla_probe.py).
 - **First 23 recordings (4 December, about 18 minutes)** have camera, scan, IMU, joints, battery and TF, but **no `cmd_vel` or joystick**: the robot was driven from the lecturers' dashboard, so there are no action labels. Odometry pose jumps and twist is always 0. New demonstrations must be recorded with [`scripts/record_run.sh`](scripts/record_run.sh), driving through teleop or the safety guard.
 - **Dataset converter** [`scripts/mcap_to_lerobot.py`](scripts/mcap_to_lerobot.py) turns bags into a LeRobot dataset at 10 Hz for SmolVLA. Tested on all 23 bags (10,522 frames) with zero actions, and a short SmolVLA training run on the result works (about 0.15 s per step at batch 8, 2.4 GB GPU).
 
 ## Status (5 December 2026)
 
 - **Optimization steps measured** for both SmolVLA models (bf16, fewer flow-matching steps, int8/int4 weights, pruning,
-  torch.compile, CUDA graphs) against the fp32 baseline: [`results/smolvla/optimize.md`](results/smolvla/optimize.md).
+  torch.compile, CUDA graphs) against the fp32 baseline: [`results/smolvla/optimization_report.md`](results/smolvla/optimization_report.md).
   Fastest without accuracy loss: 3 flow steps + CUDA graphs, 162 → 21 ms per chunk (`scan_v1`), 218 → 28 ms (`v0_89`).
 - **ROS 2 graph capture** for the report (nodes, topics with rates, node graph, TF tree):
   [`scripts/ros_graph.py`](scripts/ros_graph.py), fake-dog capture in [`results/ros_graph/`](results/ros_graph/README.md).
@@ -66,13 +66,13 @@ It rebuilds the dashboard by itself after a pull that changed it. With the robot
 - **Distillation:** an 8-layer student of `scan_v1` (first 8 of 16 VLM and expert layers, 322M parameters) retrained for
   3000 steps reaches the teacher's accuracy at 14.5 ms per chunk (teacher 20.7 ms, both with 3 flow steps + CUDA graphs).
   Training on the teacher's actions was not better than training on the labels alone on our data:
-  [`results/smolvla/optimize.md`](results/smolvla/optimize.md#3-distillation-of-smolvla_go2_scan_v1-6-december-2026),
+  [`results/smolvla/optimization_report.md`](results/smolvla/optimization_report.md#3-distillation-of-smolvla_go2_scan_v1-6-december-2026),
   script [`scripts/distill_smolvla.py`](scripts/distill_smolvla.py).
 
 ## Status (7 December 2026)
 
 - **Export (step 6), ONNX and TensorRT:** [`scripts/export_trt.py`](scripts/export_trt.py), results in
-  [`results/smolvla/optimize.md`](results/smolvla/optimize.md#4-onnx-and-tensorrt-7-december-2026).
+  [`results/smolvla/optimization_report.md`](results/smolvla/optimization_report.md#4-onnx-and-tensorrt-7-december-2026).
   SmolVLA `scan_v1` as a TensorRT bf16 engine: 96 → 12 ms per chunk (fp32 engine 22 ms), same accuracy. The person
   detector as a TensorRT fp16 engine: 3.5 → 1.3 ms, same detections. The 2-layer student as a bf16 engine: 5.9 ms per chunk, about 8 ms
   with preprocessing. int8 was slower than bf16 and less accurate.

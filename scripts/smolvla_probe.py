@@ -1,7 +1,7 @@
 """Zero-shot SmolVLA baseline: load time, size, I/O shapes, latency of one full action chunk.
 
     LD_LIBRARY_PATH=/opt/conda/lib python scripts/smolvla_probe.py   # on the Kubeflow notebook
-Dummy observations, fp32, batch 1. Output: results/smolvla/smolvla_base_baseline.txt
+Dummy observations, fp32, batch 1. Output: results/smolvla/pretrained_smolvla_speed.txt
 """
 import time, torch
 from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy

@@ -1,16 +1,81 @@
 # SmolVLA optimization steps vs the fp32 baseline (5 December 2026)
 
 Measurements for deliverable 3. Script: [`scripts/optimize_bench.py`](../../scripts/optimize_bench.py),
-raw numbers: [`optimize_scan_v1.json`](optimize_scan_v1.json), [`optimize_v0_89_synthetic.json`](optimize_v0_89_synthetic.json).
+raw numbers: [`optimization_steps_server_gpu.json`](optimization_steps_server_gpu.json), [`optimization_steps_server_gpu_robot_model.json`](optimization_steps_server_gpu_robot_model.json).
 
 **Hardware:** Kubeflow `go2-vla-gpu`, NVIDIA H200 MIG 1g.18gb slice (time-sliced, about 70 TFLOPS fp16), 2.4 CPU cores,
 torch 2.12 + CUDA 13, LeRobot 0.7, torchao 0.18, batch 1. Latency = one full action chunk (`predict_action_chunk`),
 median and p90 over the frames after 3 warm-up runs. Every step starts again from the fp32 baseline, and every step
 sees the same frames and the same flow-matching noise.
 
+## Names used in this report
+
+Models:
+
+| Name | What it is |
+|---|---|
+| `smolvla_base` | SmolVLA as published by LeRobot, not trained on our data (450M parameters, 16 layers). |
+| `smolvla_go2_scan_v1` | Our fine-tune of `smolvla_base` on the 23 team recordings. "scan" = the action labels come from LiDAR scan matching, "v1" = first version. This is the **baseline** (fp32) of every table and the **teacher** of the students. |
+| `smolvla_v0_89` | The model on the robot; only its speed is measured (section 2). |
+| student, 8 / 4 / 2 layers | `smolvla_go2_scan_v1` with only its first 8, 4 or 2 layers, trained again: to copy the teacher (distillation) or on the recorded labels only. |
+| `explore_student2` | The 2-layer student, retrained to explore from the map image. The 2 = 2 layers. |
+| `explore_student3` | Also 2 layers. The 3 = third training run: same student without the previous command as input. |
+
+Files in this folder:
+
+| File | What is in it |
+|---|---|
+| `optimization_report.md` | This report. |
+| `finetune_report.md` | How `smolvla_go2_scan_v1` was trained. |
+| `pretrained_smolvla_speed.txt` | Speed of `smolvla_base` before any training. |
+| `optimization_steps_server_gpu.json` | Every optimization step on the Kubeflow GPU, baseline model (section 1). |
+| `optimization_steps_server_gpu_robot_model.json` | The same steps for `smolvla_v0_89` (section 2). |
+| `distillation_8_layers.json` | The 8-layer students (section 3). |
+| `distillation_4_and_2_layers.json` | The 4-layer and 2-layer students (section 3). |
+| `tensorrt_full_model.json`, `tensorrt_full_model_int8.json` | TensorRT engines of the 16-layer model (section 4). |
+| `tensorrt_small_model_4_layers.json`, `tensorrt_small_model_2_layers.json` | TensorRT engines of the students (section 4). |
+| `tensorrt_person_detector.json` | TensorRT engine of the YOLO person detector (section 4). |
+| `optimization_steps_mac_m4.json` | Every optimization step on the MacBook M4 (section 6). |
+| `mac_m4_full_model_16_layers.json`, `mac_m4_small_model_2_layers.json` | 16-layer model and 2-layer student on the MacBook M4 (section 6). |
+
+## Summary: from the baseline to the deployed model
+
+Each row keeps the steps above it; every row is compared with the fp32 baseline on the same 184 held-out frames
+(`smolvla_go2_scan_v1`, episodes 20-22, same flow-matching noise). Numbers come from the sections below.
+
+| # | Step (cumulative) | Model size (MB) | MAE vx (m/s) | MAE wz (rad/s) | Turn direction | Latency median (ms) | Chunks/s | Speed-up vs baseline |
+|---|---|---|---|---|---|---|---|---|
+| 0 | fp32 baseline, 10 flow steps, PyTorch | 1800 | 0.150 | 0.239 | 96% | 161.9 | 6.2 | 1.0× |
+| 1 | + bf16 weights (quantization) | 900 | 0.150 | 0.240 | 96% | 126.2 | 7.9 | 1.3× |
+| 2 | + 3 flow-matching steps instead of 10 | 1800 ² | 0.141 | 0.226 | 99% | 57.7 | 17.3 | 2.8× |
+| 3 | + CUDA graphs (compiled) | 1800 ² | 0.141 | 0.225 | 99% | 21.1 | 47.4 | 7.7× |
+| 4 | + TensorRT bf16 engine instead of PyTorch | 893 | 0.141 | 0.225 | 99% | 11.9 | 84.0 | 13.6× |
+| 5 | + distillation to 2 of 16 layers, TensorRT bf16 | 442 | 0.144 ¹ | 0.245 | 95% | 5.9 | 169.5 | 27.4× |
+
+¹ The 2-layer engine gives the same actions as the 2-layer student in PyTorch to 0.0014 (section 4), so its vx error is
+the student's (section 3).
+² Rows 2 and 3 were measured with bf16 autocast (fp32 weights cast on the fly); the TensorRT engines store bf16 weights.
+With about 2 ms of preprocessing, step 5 is a full policy step in about 8 ms on the
+H200 MIG 1g.18gb slice (about 70 TFLOPS fp16, under the project's 100 TFLOPS limit for external compute).
+
+**On the laptop that drives the dog (Apple M4, section 6):** fp32 baseline 272 ms per chunk (3.7/s) → 3 flow steps
+163 ms (6.2/s) → 2-layer student with fp16 weights 101 ms (9.9/s, 453 MB): 2.7× faster. TensorRT and CUDA graphs do
+not exist there, and half precision alone gives no speed.
+
+**Tried and dropped** (each against the same baseline):
+
+| Step | Result | Why it was dropped |
+|---|---|---|
+| int8 weights, torchao | same accuracy, 499 MB, 174.3 ms | slower than bf16 on this GPU (126.2 ms) |
+| int4 weights, group 128 | 396 MB, MAE vx 0.170, turn 93% | accuracy loss, no speed gain (140.6 ms) |
+| int8 TensorRT engine (weights and activations) | 554 MB, MAE wz 0.351, turn 90%, 14.0 ms | slower and less accurate than the bf16 engine |
+| 30% unstructured pruning | MAE vx 0.145, turn 99%, 141.5 ms | no speed gain: dense kernels do not skip zeros |
+| 50% unstructured / 2:4 pruning | turn direction 45-55% | breaks the policy without retraining |
+| 1 flow step | 34.3 ms, difference to baseline 0.102, MAE wz 0.253 | 3 steps are as accurate as 10; 1 step is not |
+
 ## 1. `smolvla_go2_scan_v1` on held-out recordings (accuracy and speed)
 
-Model from [`finetune_scan_v1.md`](finetune_scan_v1.md). Held-out episodes 20-22, every 5th frame: 184 frames, 74 turning.
+Model from [`finetune_report.md`](finetune_report.md). Held-out episodes 20-22, every 5th frame: 184 frames, 74 turning.
 Labels are the LiDAR-measured motion. Always stop gives MAE vx 0.383, wz 0.416. "Diff. to baseline" = mean absolute
 difference between this step's action and the baseline's action on the same frame.
 
@@ -65,7 +130,7 @@ velocity actions, so they need adapting for the discrete action).
 
 ## 3. Distillation of `smolvla_go2_scan_v1` (6 December 2026)
 
-Script: [`scripts/distill_smolvla.py`](../../scripts/distill_smolvla.py), raw numbers: [`distill_scan_v1.json`](distill_scan_v1.json).
+Script: [`scripts/distill_smolvla.py`](../../scripts/distill_smolvla.py), raw numbers: [`distillation_8_layers.json`](distillation_8_layers.json).
 Student = the fine-tuned model with only the first 8 of its 16 VLM layers and 8 of its 16 action-expert layers
 (450M → 322M parameters). The VLM stays frozen, as in the original fine-tuning, so its first 8 layers give exactly the
 teacher's values; only the 8 expert layers and the projections (51M parameters) are trained. 3000 steps, batch 16,
@@ -93,7 +158,7 @@ The bf16 + 3 flow steps rows (without CUDA graphs) are in the JSON: 57.2 ms for 
 In bf16 the student weights are 645 MB (teacher 900 MB).
 
 **Smaller students (7 December 2026).** Same recipe with 4 and 2 layers (258M and 226M parameters), raw numbers:
-[`distill_small_scan_v1.json`](distill_small_scan_v1.json). Training took 0.78 s per step for the 4-layer distilled
+[`distillation_4_and_2_layers.json`](distillation_4_and_2_layers.json). Training took 0.78 s per step for the 4-layer distilled
 student (it shared the GPU with a TensorRT build), 0.31 s for 4 layers on labels only and 0.69 s for 2 layers distilled.
 Same 184 frames and noise; the latencies were measured with nothing else on the GPU.
 
@@ -108,8 +173,8 @@ Same 184 frames and noise; the latencies were measured with nothing else on the 
 
 ## 4. ONNX and TensorRT (7 December 2026)
 
-Script: [`scripts/export_trt.py`](../../scripts/export_trt.py), raw numbers: [`tensorrt_scan_v1.json`](tensorrt_scan_v1.json),
-[`tensorrt_yolo.json`](tensorrt_yolo.json). TensorRT 11.5.0.63 (`pip install tensorrt-cu13`), torch 2.12, same GPU slice.
+Script: [`scripts/export_trt.py`](../../scripts/export_trt.py), raw numbers: [`tensorrt_full_model.json`](tensorrt_full_model.json),
+[`tensorrt_person_detector.json`](tensorrt_person_detector.json). TensorRT 11.5.0.63 (`pip install tensorrt-cu13`), torch 2.12, same GPU slice.
 An engine is built for one GPU and TensorRT version: these `.plan` files do not run on another device, they have to be
 built again there from the ONNX file.
 
@@ -149,7 +214,7 @@ onnxconverter-common (TensorRT rejected a Div with one fp32 and one fp16 input) 
 
 ### int8 engine (teacher)
 
-Raw numbers: [`tensorrt_scan_v1_int8.json`](tensorrt_scan_v1_int8.json) (a full run; the other rows agree with the
+Raw numbers: [`tensorrt_full_model_int8.json`](tensorrt_full_model_int8.json) (a full run; the other rows agree with the
 table above within 2.5 ms). `export_trt.py quantize` adds int8 Q/DQ nodes with onnxruntime: per-channel int8
 weights and int8 activations for every MatMul with a weight, symmetric as TensorRT needs, biases and all other layers in
 fp32. Calibrated on 99 frames of training episodes 0, 5, 10, 15 (not the test episodes), 64 s, peak 5.7 GB. The engine
@@ -168,8 +233,8 @@ with bf16 activations, which is not done. On this GPU bf16 is the choice.
 
 ### Distilled students (section 3) as engines
 
-Same frames, script and settings, raw numbers: [`tensorrt_student2_distill.json`](tensorrt_student2_distill.json),
-[`tensorrt_student4_distill.json`](tensorrt_student4_distill.json). Export 12 s (2 layers) and 17 s (4 layers); the
+Same frames, script and settings, raw numbers: [`tensorrt_small_model_2_layers.json`](tensorrt_small_model_2_layers.json),
+[`tensorrt_small_model_4_layers.json`](tensorrt_small_model_4_layers.json). Export 12 s (2 layers) and 17 s (4 layers); the
 bf16 engines built at level 1 inside the benchmark run, with the PyTorch model loaded, without running out of memory.
 
 | Model | Variant | Engine (MB) | MAE wz (rad/s) | Turn direction | Latency median / p90 (ms) | Chunks/s |
@@ -211,6 +276,116 @@ likely reason for the same 0.963 IoU in fp32 and fp16: the boxes move a little, 
 installed `onnxruntime-gpu` on its own, so the ONNX row ran on the GPU. A first run while a student was training on the
 same GPU was about twice as slow (PyTorch fp32 7.4 ms, TensorRT fp16 3.6 ms) and took 27 minutes to build the fp32
 engine; the table is the second run, with nothing else on the GPU.
+
+## 5. Task-level check: the 2-layer student that explores from the map (10 December 2026)
+
+The search mode on the dog (`scripts/explore_map.py --policy`) uses a 2-layer student distilled from
+`smolvla_go2_scan_v1` (same recipe as section 3), retrained to drive from a top-down image of the LiDAR coverage map.
+It is tested against the rule-based explorer in the simulator (`scripts/sim_explore.py --random 12 --time 600`):
+12 random rooms, 600 s each, real turning model of the dog. Score = share of the free floor the dog walked near.
+
+| Room | Rule-based explorer | `explore_student2` (2 layers) |
+|---|---|---|
+| random0 | 80% | 64% |
+| random1 | 66% | 14% |
+| random2 | 92% | 96% |
+| random3 | 77% | 81% |
+| random4 | 80% | 54% |
+| random5 | 99% | 92% |
+| random6 | 97% | 62% |
+| random7 | 94% | 70% |
+| random8 | 96% | 71% |
+| random9 | 98% | 98% |
+| random10 | 96% | 88% |
+| random11 | 93% | 93% |
+| **Mean (worst)** | **89% (66%)** | **74% (14%)** |
+| Map of the lab room (real LiDAR map) | 86% | 92% |
+
+`explore_student2` takes the previous command as an extra input and often repeated it (turning on the spot in
+random1). `explore_student3` is the same 2-layer student trained without that input (`--zero-state`, 12 000 steps,
+labels only, `--alpha 0`). Same test, same 12 rooms:
+
+| Room | Rule-based explorer | `explore_student3` (2 layers, no previous command) |
+|---|---|---|
+| random0 | 81% | 75% |
+| random1 | 67% | 65% |
+| random2 | 96% | 95% |
+| random3 | 81% | 81% |
+| random4 | 96% | 77% |
+| random5 | 99% | 94% |
+| random6 | 97% | 75% |
+| random7 | 95% | 68% |
+| random8 | 96% | 63% |
+| random9 | 99% | 97% |
+| random10 | 98% | 96% |
+| random11 | 93% | 91% |
+| **Mean (worst)** | **92% (67%)** | **81% (63%)** |
+
+- The mean is 11 points under the rule-based explorer (81% against 92%), the worst room is 63% (rule 67%).
+- Still clearly behind the rule in random4, random6, random7 and random8 (63-77% against 95-97%).
+- **This table cannot be compared with the `explore_student2` table above.** The explorer and simulator code changed
+  between the two tests (search-mode commits of 10 December); that moved the rule column from 89% to 92%.
+  `explore_student2` is being run again on the current version. Its first rooms: random0 62%, random1 65% (it was 14%
+  on the old version), so the gain in random1 comes from the code change and not from the retraining. The comparison
+  of the two students follows when that run ends.
+- `explore_student3` has not been tested on the map of the lab room yet.
+
+## 6. The same steps on the laptop that drives the dog: Apple M4 (10 December 2026)
+
+The Go2 Air has no computer of its own for the model, so in the demo the policy runs on the laptop next to the dog:
+MacBook, Apple M4, 24 GB, PyTorch 2.15 on the Apple GPU (`mps`). Same script with `--device mps --half fp16`
+(the "bf16" steps use fp16 here), raw numbers: [`optimization_steps_mac_m4.json`](optimization_steps_mac_m4.json),
+[`mac_m4_full_model_16_layers.json`](mac_m4_full_model_16_layers.json),
+[`mac_m4_small_model_2_layers.json`](mac_m4_small_model_2_layers.json).
+`smolvla_go2_scan_v1`, 60 synthetic frames (random images, zero state), so this section measures **speed and size
+only**; the accuracy of every step is in sections 1 and 3 (it does not depend on the device). "Diff. to baseline" is
+against the Mac's own fp32 output. The dashboard stack (person detector, controller and map in Docker, CPU only) was
+running during the measurements, as it does in the demo.
+
+| Step | Flow steps | Weights (MB) | Diff. to baseline | Latency median / p90 (ms) | Chunks/s | vs Mac baseline |
+|---|---|---|---|---|---|---|
+| fp32 baseline | 10 | 1800 | 0.000 | 271.9 / 308.6 | 3.7 | 1.0× |
+| fp16 autocast | 10 | 1800 | 0.000 | 341.6 / 414.1 | 2.9 | 0.8× |
+| fp16 weights | 10 | 900 | 0.000 | 254.0 / 268.4 | 3.9 | 1.1× |
+| fp16 autocast + 5 flow steps | 5 | 1800 | 0.011 | 236.5 / 247.0 | 4.2 | 1.1× |
+| fp16 autocast + 3 flow steps | 3 | 1800 | 0.026 | 194.2 / 202.9 | 5.1 | 1.4× |
+| fp16 autocast + 1 flow step | 1 | 1800 | 0.080 | 158.7 / 171.1 | 6.3 | 1.7× |
+| **fp32 + 3 flow steps** | 3 | 1800 | 0.026 | **162.6 / 163.7** | 6.2 | 1.7× |
+| fp16 weights + 3 flow steps | 3 | 900 | 0.026 | 167.6 / 174.5 | 6.0 | 1.6× |
+| fp16 autocast + 3 steps + `torch.compile` | 3 | 1800 | 0.066 | 158.0 / 160.0 | 6.3 | 1.7× |
+| int8 weights (accuracy only, stored as floats) | 10 | 597 | 0.001 | 357.1 / 388.5 | 2.8 | 0.8× |
+| int4 weights g128 (accuracy only) | 10 | 396 | 0.022 | 379.6 / 512.7 | 2.6 | 0.7× |
+| prune 30% unstructured | 10 | 1800 | 0.071 | 350.7 / 413.4 | 2.9 | 0.8× |
+| prune 50% unstructured | 10 | 1800 | 0.299 | 334.6 / 336.5 | 3.0 | 0.8× |
+| prune 2:4 | 10 | 1800 | 0.261 | 336.1 / 339.1 | 3.0 | 0.8× |
+| 2-layer student, fp32, 10 flow steps | 10 | 906 | - | 137.5 / 178.4 | 7.3 | 2.0× |
+| 2-layer student, fp32 + 3 flow steps | 3 | 906 | - | 116.5 / 125.4 | 8.6 | 2.3× |
+| **2-layer student, fp16 weights + 3 flow steps** | 3 | 453 | - | **100.6 / 109.6** | 9.9 | **2.7×** |
+| 2-layer student, fp16 autocast + 3 steps + `torch.compile` | 3 | 906 | - | 99.6 / 103.5 | 10.0 | 2.7× |
+
+The student rows are the fine-tuned model cut to 2 of 16 layers with `--layers 2` (the architecture of the distilled
+student of section 3, whose trained weights are on the server): its speed and size, not its actions.
+Not available on the Mac: torchao int8 kernels (not installed), CUDA graphs and TensorRT (NVIDIA only).
+The int8, int4 and pruning rows ran under fp16 autocast like on the server, so compare them with the fp16 autocast
+row (341.6 ms), not with fp32.
+
+What is different from the server:
+
+- **Half precision does not pay on the Apple GPU.** fp16 autocast is slower than fp32 (342 vs 272 ms): every layer
+  casts its fp32 weights again. fp16 weights are as fast as fp32 (254 vs 272 ms, 168 vs 163 ms with 3 flow steps); their gain is
+  the size (1800 → 900 MB).
+- **Fewer flow steps help less** (10 → 3 steps: 1.7× here, 2.4× on the server). The image encoder and the VLM run
+  once per chunk whatever the number of flow steps, and on the Mac they are most of the time: 1 flow step still
+  takes 159 ms.
+- **That is why cutting layers is the step that matters on this device:** 2 layers instead of 16 halves the time on
+  its own (272 → 138 ms). Together with 3 flow steps and fp16 weights: **101 ms per chunk, 2.7× the Mac baseline, a
+  quarter of the size (453 MB)**. On the server the same student was 2.1× faster than the teacher.
+- **`torch.compile` gives almost nothing on `mps`** (158 vs 163 ms) and moves the actions more than the other
+  steps (0.066 against 0.026 for the same 3 flow steps), so it is not used on the Mac.
+- **Frequency:** the search loop (`explore_map.py`) runs at 10 Hz and asks the model for a new chunk every 10 steps,
+  using the chunk's actions in between. While the model computes, the loop waits: 272 ms with the fp32 baseline is
+  almost 3 loop steps without a new command, 163 ms with 3 flow steps is under 2, and 101 ms with the 2-layer
+  student is 1.
 
 ## What the numbers show
 
@@ -256,6 +431,8 @@ engine; the table is the second run, with nothing else on the GPU.
 - Distillation on unlabelled recordings (teacher actions as the only labels).
 - The bf16 engine at the default optimization level (needs more than 10 GB of RAM to build).
 - Accuracy of the steps on v0_89 (needs its simulated test set).
-- Time on the robot loop: these are server numbers (model + preprocessing), not the Orin with ROS in the loop. The
-  engines have to be built again on the Orin (`export_trt.py smolvla ... --bf16`).
+- Time in the robot loop with the camera stream and ROS: sections 1-4 are server numbers and section 6 is the model on
+  the laptop with synthetic frames. The TensorRT engines have to be built again on every NVIDIA device they run on
+  (`export_trt.py smolvla ... --bf16`).
+- The trained 2-layer student's own actions on the Mac (only its speed is measured there).
 - int8 with less accuracy loss (quantization-aware training, or int8 weights only).

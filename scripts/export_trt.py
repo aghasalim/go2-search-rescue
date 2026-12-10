@@ -2,8 +2,8 @@
 """Export to ONNX and TensorRT and compare speed and outputs with PyTorch (step 6 of the evaluation framework).
 
     python scripts/export_trt.py smolvla <checkpoint>/pretrained_model <dataset_root> --work /tmp/trt \
-        --out results/smolvla/tensorrt_scan_v1.json
-    python scripts/export_trt.py yolo <detector.pt> <image_folder> --work /tmp/trt --out results/smolvla/tensorrt_yolo.json
+        --out results/smolvla/tensorrt_full_model.json
+    python scripts/export_trt.py yolo <detector.pt> <image_folder> --work /tmp/trt --out results/smolvla/tensorrt_person_detector.json
 
 SmolVLA: the graph is `sample_actions` (image encoder, VLM prefix, expert, the flow-matching loop unrolled for
 --flow-steps steps) at batch 1 with fixed shapes. Image resizing and tokenizing stay in PyTorch before it, as in

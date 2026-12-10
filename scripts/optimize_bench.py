@@ -2,7 +2,7 @@
 """Optimize the fine-tuned SmolVLA step by step and compare every step with the fp32 baseline.
 
     python scripts/optimize_bench.py <checkpoint>/pretrained_model <dataset_root> --episodes 20,21,22 \
-        --out results/smolvla/optimize_scan_v1.json
+        --out results/smolvla/optimization_steps_server_gpu.json
 
 Every variant sees the same held-out frames (decoded and preprocessed once, so video decoding does not
 compete for the CPU) and the same flow-matching noise per frame, so a difference comes from the change only.
@@ -11,11 +11,13 @@ latency of one action chunk (median, p90), extra GPU memory while running, size 
 Variants that need a missing package or fail are reported with the error instead of numbers.
 With <dataset_root> = synthetic (random images, zero state) only speed, memory, size and the difference
 to the baseline output are measured: for a model whose test data is elsewhere.
+--device mps runs the same steps on an Apple GPU (the laptop that drives the dog); steps that need CUDA report an error.
 """
 import argparse
 import contextlib
 import copy
 import json
+import platform
 import time
 
 import numpy as np
@@ -86,25 +88,31 @@ def compiled(m, mode):
     return m
 
 
-def run(p, data, noises, post, steps, dtype):
+def sync(dev):
+    (torch.cuda if dev == "cuda" else torch.mps).synchronize() if dev != "cpu" else None
+
+
+def run(p, data, noises, post, steps, dtype, dev="cuda"):
     p.config.num_steps = steps
     p.model.config.num_steps = steps
-    ctx = (lambda: torch.autocast("cuda", dtype=dtype)) if dtype else contextlib.nullcontext
-    torch.cuda.synchronize()
-    torch.cuda.reset_peak_memory_stats()
-    before = torch.cuda.memory_allocated()
+    ctx = (lambda: torch.autocast(dev, dtype=dtype)) if dtype else contextlib.nullcontext
+    cuda = dev == "cuda"                              # peak memory is only counted on CUDA
+    sync(dev)
+    if cuda:
+        torch.cuda.reset_peak_memory_stats()
+    before = torch.cuda.memory_allocated() if cuda else 0
     pred, lat = [], []
     for (x, _), n in zip(data, noises):
         p.reset()
-        torch.cuda.synchronize()
+        sync(dev)
         t = time.perf_counter()
         with torch.inference_mode(), ctx():
             a = p.predict_action_chunk(dict(x), noise=n)
-        torch.cuda.synchronize()
+        sync(dev)
         lat.append(time.perf_counter() - t)
         pred.append(post(a[:, 0].float()).float().cpu().numpy().reshape(-1))
     lat = np.sort(lat[3:]) * 1000                      # first 3 = warm-up (and compilation)
-    extra = (torch.cuda.max_memory_allocated() - before) / 1e9
+    extra = (torch.cuda.max_memory_allocated() - before) / 1e9 if cuda else None
     return np.array(pred), float(np.median(lat)), float(lat[int(len(lat) * 0.9)]), extra
 
 
@@ -118,12 +126,21 @@ def main():
     ap.add_argument("--task", default="find the person lying on the floor", help="prompt for synthetic inputs")
     ap.add_argument("--only", default="", help="comma list of variant names to run (default: all)")
     ap.add_argument("--out", default="optimize.json")
+    ap.add_argument("--device", default="cuda", choices=["cuda", "mps", "cpu"])
+    ap.add_argument("--layers", type=int, default=0, help="cut to the first N VLM and expert layers before the steps: the "
+                    "speed and size of an N-layer student (distill_smolvla.py); untrained, so its actions mean nothing")
+    ap.add_argument("--half", default="bf16", choices=["bf16", "fp16"], help="dtype of the 'bf16' steps (mps: fp16)")
     a = ap.parse_args()
 
     eps = [int(x) for x in a.episodes.split(",")]
-    base = SmolVLAPolicy.from_pretrained(a.ckpt).to("cuda").float()
+    dev = a.device
+    base = SmolVLAPolicy.from_pretrained(a.ckpt).to(dev).float()
+    if a.layers:
+        from distill_smolvla import shrink
+        base = shrink(base, a.layers)
     base.train(False)
-    pre, post = make_pre_post_processors(base.config, pretrained_path=a.ckpt)
+    pre, post = make_pre_post_processors(base.config, pretrained_path=a.ckpt,
+                                         preprocessor_overrides={"device_processor": {"device": dev}})
     data = []
     if a.root == "synthetic":
         # config.input_features can still list the base model's inputs (3 cameras, 6-D state);
@@ -142,10 +159,10 @@ def main():
             it = ds[i]
             data.append((pre({**{k: it[k] for k in keys}, "task": it["task"]}), it["action"].numpy()[:3]))
         true = np.array([y for _, y in data])
-    g = torch.Generator(device="cuda").manual_seed(0)
-    noises = [torch.randn(1, base.config.chunk_size, base.config.max_action_dim, device="cuda", generator=g)
+    g = torch.Generator(device=dev).manual_seed(0)
+    noises = [torch.randn(1, base.config.chunk_size, base.config.max_action_dim, device=dev, generator=g)
               for _ in data]
-    bf16 = torch.bfloat16
+    bf16 = torch.bfloat16 if a.half == "bf16" else torch.float16   # the rows keep their bf16 names
 
     # name, transform of a fresh fp32 copy, autocast dtype (bf16 weights need it too: inputs stay fp32),
     # flow steps, bytes per Linear weight (None = as stored)
@@ -157,6 +174,8 @@ def main():
         ("bf16 + 5 flow steps", lambda m: m, bf16, 5, None),
         ("bf16 + 3 flow steps", lambda m: m, bf16, 3, None),
         ("bf16 + 1 flow step", lambda m: m, bf16, 1, None),
+        ("fp32 + 3 flow steps", lambda m: m, None, 3, None),            # where autocast is slower (Apple GPU)
+        ("bf16 weights + 3 flow steps", lambda m: m.to(bf16), bf16, 3, None),
         ("int8 weights (accuracy)", lambda m: fake_quant(m, 8), bf16, 10, 1),
         ("int4 weights g128 (accuracy)", lambda m: fake_quant(m, 4, 128), bf16, 10, 0.5),
         ("int8 weights torchao", lambda m: torchao_int8(m.to(bf16)), bf16, 10, 1),
@@ -177,7 +196,7 @@ def main():
         try:
             m = tf(copy.deepcopy(base))
             row["weights_MB"] = round(weight_mb(m, lin_bytes), 1)
-            pred, med, p90, extra = run(m, data, noises, post, steps, dtype)
+            pred, med, p90, extra = run(m, data, noises, post, steps, dtype, dev)
             del m
             if ref is None:
                 ref = pred
@@ -191,14 +210,15 @@ def main():
                     "turn_dir": round(float(np.mean(np.sign(pred[turning, 2]) == np.sign(true[turning, 2]))), 3)})
             row.update({
                 "latency_ms_median": round(med, 1), "latency_ms_p90": round(p90, 1),
-                "chunks_per_s": round(1000 / med, 1), "extra_gpu_GB": round(extra, 2)})
+                "chunks_per_s": round(1000 / med, 1), "extra_gpu_GB": None if extra is None else round(extra, 2)})
         except Exception as e:                          # missing package, unsupported op: report and go on
             row["error"] = f"{type(e).__name__}: {str(e)[:200]}"
-        torch.cuda.empty_cache()
+        (torch.cuda if dev == "cuda" else torch.mps).empty_cache() if dev != "cpu" else None
         rows.append(row)
         print(json.dumps(row), flush=True)
 
-    meta = {"checkpoint": a.ckpt, "frames": len(data), "gpu": torch.cuda.get_device_name(), "torch": torch.__version__}
+    meta = {"checkpoint": a.ckpt, "frames": len(data), "torch": torch.__version__, "half": a.half, "layers": a.layers or 16,
+            "gpu": torch.cuda.get_device_name() if dev == "cuda" else f"{dev} ({platform.processor()} {platform.machine()})"}
     if true is not None:
         meta.update({"episodes": eps, "turning_frames": int((np.abs(true[:, 2]) > 0.2).sum()),
                      "always_stop_mae": [round(float(x), 3) for x in np.abs(true).mean(0)]})
